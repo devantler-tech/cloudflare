@@ -447,7 +447,7 @@ Before the merge, from outside the platform, check that:
 
 - `mail.devantler.tech` has `A` and `AAAA` records that are not proxied;
 - the server accepts every address and alias configured in iCloud, any catch-all
-  included, and refuses an unknown address;
+  included; without a catch-all it refuses an unknown address;
 - a message sent directly to it over STARTTLS arrives in the mailbox;
 - it refuses to relay to another domain.
 
