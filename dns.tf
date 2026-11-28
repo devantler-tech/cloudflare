@@ -59,25 +59,20 @@ resource "cloudflare_dns_record" "ksail_docs" {
   settings = { flatten_cname = false }
 }
 
-# Company Email (iCloud). These must not change while the mail transport moves.
+# Company Email is delivered to the platform's own mail server
+# (devantler-tech/platform#5481); mail.devantler.tech is published by the
+# platform. The former second iCloud MX record is retired through
+# .github/dns-retirements.json. The iCloud SPF include and DKIM record below stay
+# until iCloud is retired. The short TTL keeps a rollback quick; raise it to 3600
+# once the change is settled. Cutover, rollback and failure handling: "Company
+# Email MX cutover" in docs/runbooks/bootstrap-and-recovery.md.
 resource "cloudflare_dns_record" "mail_mx_01" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"
   type     = "MX"
-  content  = "mx01.mail.icloud.com"
+  content  = "mail.devantler.tech"
   priority = 10
-  ttl      = 3600
-  proxied  = false
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "mail_mx_02" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "devantler.tech"
-  type     = "MX"
-  content  = "mx02.mail.icloud.com"
-  priority = 10
-  ttl      = 3600
+  ttl      = 300
   proxied  = false
   settings = {}
 }

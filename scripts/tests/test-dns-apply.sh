@@ -215,8 +215,34 @@ listed .
 printf '%s\n' "$noop_import" "$retire_mx02" | plan | check
 # The company Email cutover: mx01 moves in place and mx02 is retired.
 printf '%s\n' '[]' > "$scratch/imports.json"
-{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" '{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":3600}' null
+platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":300}'
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
   printf '%s\n' "$retire_mx02"; } | plan | check
+# The same cutover passes with the repository's own list while it names mx02 by
+# address or by content, so a typo in the other field fails here, not in the
+# confirmed apply. A later retirement of another record does not enter this case.
+if jq -e 'any(.retire[]; .address=="cloudflare_dns_record.mail_mx_02" or .content=="mx02.mail.icloud.com")' "$root/.github/dns-retirements.json" >/dev/null; then
+  cp "$root/.github/dns-retirements.json" "$scratch/retirements.json"
+  { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
+    printf '%s\n' "$retire_mx02"; } | plan | check
+fi
+# The cutover rolls back with a revert of dns.tf and its retirement entry: mx01
+# returns to iCloud in place and mx02 is created again with its old content. The
+# reverted list is empty, so nothing can be deleted, and the plan guard accepts
+# it. This covers check-dns-plan.jq only. A real rollback also passes
+# dns-imports.jq, the no-destructive guard, and apply-dns.sh's recovery-generation
+# check, which is why the cutover's recovery package must be retained first
+# (docs/runbooks/bootstrap-and-recovery.md, "Company Email MX cutover").
+printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
+  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | plan | check
+# The rollback cannot smuggle a deletion: with the reverted, empty list, a
+# deleted mail record is refused however the plan is arranged.
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
+  printf '%s\n' "$retire_mx02"; } | reject "rollback that deletes mx02"
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["delete"]' "$platform_mx" null null
+  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | reject "rollback that deletes mx01"
+listed .
 printf '%s\n' "[{\"address\":\"cloudflare_dns_record.mail_mx_01\",\"id\":\"$import_id\"}]" > "$scratch/imports.json"
 for name in Devantler.Tech. @; do
   listed ".name=\"$name\""
@@ -277,8 +303,33 @@ printf '%s\n' "$noop_import" | plan | check
 printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
 printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never replaced'
 
-# 4. The declared mail records are the ones the company Email depends on.
-grep -q 'content  = "mx01.mail.icloud.com"' "$root/dns.tf"
-grep -q 'content  = "mx02.mail.icloud.com"' "$root/dns.tf"
+# 4. The declared mail records are the ones the company Email depends on: the
+# domain's mail goes to the platform's mail server alone (platform#5481).
+# Exactly one MX record is declared literally in the .tf files, and it is the
+# apex record delivering to the platform's mail server, with priority 10. Records
+# in the private configuration, and a type built from an expression, are outside
+# this check.
+need() { printf 'FAIL: declared Email records: %s\n' "$1" >&2; exit 1; }
+[[ $(cat "$root"/*.tf | sed -E 's/^[[:space:]]*#.*//' | grep -oE '(^|[^[:alnum:]_])type[[:space:]]*=[[:space:]]*"[Mm][Xx]"' | wc -l) -eq 1 ]] ||
+  need 'exactly one MX record is declared'
+mx_block=$(awk '/^resource "cloudflare_dns_record" "mail_mx_01" \{/{p=1} p{print} p&&/^\}/{exit}' "$root/dns.tf")
+for rule in 'name="devantler\.tech"' 'type="MX"' 'content="mail\.devantler\.tech"' 'priority=10'; do
+  grep -qE "^[[:space:]]*${rule%%=*}[[:space:]]*=[[:space:]]*${rule#*=}\$" <<<"$mx_block" ||
+    need "mail_mx_01 has ${rule//\\/}"
+done
+if grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"[^"]*mail\.icloud\.com\.?"' "$root"/*.tf; then
+  need 'no record delivers to iCloud mail'
+fi
+# Until iCloud is retired, its SPF include and DKIM record stay declared.
+grep -qF 'content  = "\"v=spf1 include:icloud.com ~all\""' "$root/dns.tf" || need 'the iCloud SPF include stays'
+grep -qF 'content  = "sig1.dkim.devantler.tech.at.icloudmailadmin.com"' "$root/dns.tf" || need 'the iCloud DKIM record stays'
+# A record the list retires is no longer declared, so a later retirement of
+# another record, and removing this entry once its deletion is applied, both
+# stay valid.
+while IFS= read -r retired; do
+  if grep -qE "^[[:space:]]*resource[[:space:]]+\"cloudflare_dns_record\"[[:space:]]+\"$retired\"" "$root"/*.tf; then
+    need "$retired is retired but still declared"
+  fi
+done < <(jq -r '.retire[].address | ltrimstr("cloudflare_dns_record.")' "$root/.github/dns-retirements.json")
 if grep -q '"_externaldns.devantler.tech"' "$root/dns.tf"; then exit 1; fi
 printf '%s\n' 'PASS: declared DNS keeps the Email records and never the typeless apex registry'
