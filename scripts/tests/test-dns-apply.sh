@@ -215,7 +215,7 @@ listed .
 printf '%s\n' "$noop_import" "$retire_mx02" | plan | check
 # The company Email cutover: mx01 moves in place and mx02 is retired.
 printf '%s\n' '[]' > "$scratch/imports.json"
-platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":3600}'
+platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":300}'
 { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
   printf '%s\n' "$retire_mx02"; } | plan | check
 # The cutover rolls back with a revert of dns.tf and its retirement entry: mx01
@@ -297,14 +297,23 @@ printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never
 
 # 4. The declared mail records are the ones the company Email depends on: the
 # domain's mail goes to the platform's mail server alone (platform#5481).
-# Exactly one MX record is declared, and it is the apex record delivering to the
-# platform's mail server, with priority 10.
-[[ $(grep -cE '^  type +=[[:space:]]*"MX"' "$root/dns.tf") -eq 1 ]]
+# Exactly one MX record is declared in the .tf files, and it is the apex record
+# delivering to the platform's mail server, with priority 10. Records in the
+# private configuration are outside this check.
+[[ $(cat "$root"/*.tf | grep -cE '^[[:space:]]*type[[:space:]]*=[[:space:]]*"[Mm][Xx]"') -eq 1 ]]
 mx_block=$(awk '/^resource "cloudflare_dns_record" "mail_mx_01" \{/{p=1} p{print} p&&/^\}/{exit}' "$root/dns.tf")
-grep -qE '^  name +=[[:space:]]*"devantler\.tech"' <<<"$mx_block"
-grep -qE '^  content +=[[:space:]]*"mail\.devantler\.tech"' <<<"$mx_block"
-grep -qE '^  priority +=[[:space:]]*10$' <<<"$mx_block"
-if grep -q 'content  = "[^"]*mail\.icloud\.com"' "$root/dns.tf"; then exit 1; fi
-jq -e '.retire == [{"address":"cloudflare_dns_record.mail_mx_02","name":"devantler.tech","type":"MX","content":"mx02.mail.icloud.com"}]' "$root/.github/dns-retirements.json" >/dev/null
+grep -qE '^[[:space:]]*name[[:space:]]*=[[:space:]]*"devantler\.tech"' <<<"$mx_block"
+grep -qE '^[[:space:]]*type[[:space:]]*=[[:space:]]*"MX"' <<<"$mx_block"
+grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"mail\.devantler\.tech"' <<<"$mx_block"
+grep -qE '^[[:space:]]*priority[[:space:]]*=[[:space:]]*10$' <<<"$mx_block"
+if grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"[^"]*mail\.icloud\.com"' "$root"/*.tf; then exit 1; fi
+# A record the list retires is no longer declared, so a later retirement of
+# another record, and removing this entry once its deletion is applied, both
+# stay valid.
+while IFS= read -r retired; do
+  if grep -qF "resource \"cloudflare_dns_record\" \"$retired\"" "$root"/*.tf; then
+    printf 'FAIL: %s is retired but still declared\n' "$retired" >&2; exit 1
+  fi
+done < <(jq -r '.retire[].address | ltrimstr("cloudflare_dns_record.")' "$root/.github/dns-retirements.json")
 if grep -q '"_externaldns.devantler.tech"' "$root/dns.tf"; then exit 1; fi
 printf '%s\n' 'PASS: declared DNS keeps the Email records and never the typeless apex registry'

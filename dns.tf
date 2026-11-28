@@ -63,28 +63,33 @@ resource "cloudflare_dns_record" "ksail_docs" {
 # (devantler-tech/platform#5481); mail.devantler.tech is published by the
 # platform. The former second iCloud MX record is retired through
 # .github/dns-retirements.json. The iCloud SPF include and DKIM record below stay
-# until iCloud is retired, and no iCloud mail is deleted by this change.
+# until iCloud is retired.
 #
 # Rollback: revert this change, which points this record back to
-# mx01.mail.icloud.com and recreates mx02.mail.icloud.com. Two limits apply:
-# - The apply first checks that the live state equals the generation retained in
-#   recovery/backend-source/manifest.json. So the rollback apply is refused until
-#   the cutover's encrypted recovery package (the workflow's
-#   `encrypted-dns-recovery` artifact) has been authenticated with the
-#   independently held key and retained in its own pull request. Have that step
-#   ready before the cutover, so the rollback is open soon after.
-# - Until that retention merges, the only instant rollback is an edit of the MX
-#   records in the Cloudflare dashboard by the account owner, reconciled in code
-#   afterwards.
-# The retirement entry stays until the rollback window closes; AGENTS.md's
-# "remove an entry once its deletion is applied" applies after that.
+# mx01.mail.icloud.com and creates mx02.mail.icloud.com again. Every apply is
+# refused until the state the cutover produced is retained, so the revert's pull
+# request must also retain the `after` package of the cutover apply's
+# `encrypted-dns-change` artifact, authenticated with the independent identity
+# (docs/runbooks/bootstrap-and-recovery.md).
+#
+# Until that pull request merges, the only rollback is the account owner editing
+# the MX records in the Cloudflare dashboard: this one back to
+# mx01.mail.icloud.com, and mx02.mail.icloud.com created with priority 10, TTL
+# 3600 and no comment, since any other value makes the revert refuse it as a
+# changing import. Dispatch no apply before the revert has merged: it would undo
+# the edit. The short TTL makes either rollback take effect within 5 minutes;
+# raise it to 3600 once the change is settled.
+#
+# If the cutover apply lands only partly, mail splits between the platform and
+# iCloud until the rest is applied. Nothing is lost: iCloud keeps what it
+# receives, and the history copy is run again.
 resource "cloudflare_dns_record" "mail_mx_01" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"
   type     = "MX"
   content  = "mail.devantler.tech"
   priority = 10
-  ttl      = 3600
+  ttl      = 300
   proxied  = false
   settings = {}
 }
