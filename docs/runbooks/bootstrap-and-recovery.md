@@ -437,6 +437,44 @@ nothing but a DNS record is ever deleted. The list holds at most 20 entries
 with unique addresses and nothing else; a malformed list refuses every run.
 Once the deletion is applied, remove its entry in a later change.
 
+### Company Email MX cutover
+
+The MX for `devantler.tech` moves from iCloud to the platform's mail server
+(devantler-tech/platform#5481). Once the change is on `main`, any DNS apply
+performs the cutover, so merge it only when the apply can follow straight away.
+
+Before the merge, from outside the platform, check that `mail.devantler.tech` has
+`A` and `AAAA` records that are not proxied and that it answers on port 25.
+
+1. Dispatch `plan` / `PLAN_DNS`. It must show exactly one `mail_mx_01` update and
+   one listed `mail_mx_02` retirement. Then dispatch `apply` / `APPLY_DNS`.
+2. Check on 1.1.1.1 and 8.8.8.8 that the MX is `10 mail.devantler.tech`. Senders
+   that cached the old answer keep delivering to iCloud for up to its one-hour
+   TTL. iCloud keeps those messages; run the history copy again after that hour.
+3. The same day, retain the apply's `after` package from `encrypted-dns-change` in
+   `recovery/backend-source/` through a signed, data-only pull request. Authenticate
+   it with the independent identity first, and the `recovered` package from
+   `encrypted-dns-recovery` too if the apply succeeded. The artifacts expire after
+   7 days, and until this merges every DNS run is refused.
+
+To roll back, revert the cutover pull request, plan and apply. If the retention
+pull request has not merged yet, the revert must carry the authenticated `after`
+package itself. The revert points `mail_mx_01` back to `mx01.mail.icloud.com` and
+creates `mail_mx_02` again. Until it merges, the account owner can only edit the MX
+records by hand in the Cloudflare dashboard: the apex MX back to
+`mx01.mail.icloud.com`, and `mx02.mail.icloud.com` created with priority 10, TTL
+3600, not proxied and without a comment, because any other value makes the revert
+refuse it as a changing import. Dispatch no DNS run between that edit and the
+revert's merge: it would undo the edit. Resolvers follow within 5 minutes of the
+live record changing, or within an hour once the TTL is back to 3600. Messages the
+platform received stay in its mailbox; there is no copy back to iCloud.
+
+If the apply fails or stops part-way, do not dispatch again: follow the failed-apply
+steps above. If only `mail_mx_01` moved, two MX records of equal priority are live and
+mail splits between the platform and iCloud. If only `mail_mx_02` was retired, all
+mail goes to `mx01.mail.icloud.com`. Neither loses mail: iCloud keeps what it
+receives, and the history copy is run again.
+
 ## Recovery
 
 Retrieve short-lived Cloudflare and R2 state credentials from the independent

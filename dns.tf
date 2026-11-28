@@ -63,26 +63,9 @@ resource "cloudflare_dns_record" "ksail_docs" {
 # (devantler-tech/platform#5481); mail.devantler.tech is published by the
 # platform. The former second iCloud MX record is retired through
 # .github/dns-retirements.json. The iCloud SPF include and DKIM record below stay
-# until iCloud is retired.
-#
-# Rollback: revert this change, which points this record back to
-# mx01.mail.icloud.com and creates mx02.mail.icloud.com again. Every apply is
-# refused until the state the cutover produced is retained, so the revert's pull
-# request must also retain the `after` package of the cutover apply's
-# `encrypted-dns-change` artifact, authenticated with the independent identity
-# (docs/runbooks/bootstrap-and-recovery.md).
-#
-# Until that pull request merges, the only rollback is the account owner editing
-# the MX records in the Cloudflare dashboard: this one back to
-# mx01.mail.icloud.com, and mx02.mail.icloud.com created with priority 10, TTL
-# 3600 and no comment, since any other value makes the revert refuse it as a
-# changing import. Dispatch no apply before the revert has merged: it would undo
-# the edit. The short TTL makes either rollback take effect within 5 minutes;
-# raise it to 3600 once the change is settled.
-#
-# If the cutover apply lands only partly, mail splits between the platform and
-# iCloud until the rest is applied. Nothing is lost: iCloud keeps what it
-# receives, and the history copy is run again.
+# until iCloud is retired. The short TTL keeps a rollback quick; raise it to 3600
+# once the change is settled. Cutover, rollback and failure handling: "Company
+# Email MX cutover" in docs/runbooks/bootstrap-and-recovery.md.
 resource "cloudflare_dns_record" "mail_mx_01" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"

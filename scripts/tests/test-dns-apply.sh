@@ -218,13 +218,21 @@ printf '%s\n' '[]' > "$scratch/imports.json"
 platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":300}'
 { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
   printf '%s\n' "$retire_mx02"; } | plan | check
+# The same cutover passes with the repository's own list while it still names an
+# MX or iCloud record, so a typo in the entry fails here, not in the confirmed
+# apply.
+if jq -e 'any(.retire[]; (.address|test("mx")) or .type=="MX" or (.content|test("icloud")))' "$root/.github/dns-retirements.json" >/dev/null; then
+  cp "$root/.github/dns-retirements.json" "$scratch/retirements.json"
+  { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
+    printf '%s\n' "$retire_mx02"; } | plan | check
+fi
 # The cutover rolls back with a revert of dns.tf and its retirement entry: mx01
 # returns to iCloud in place and mx02 is created again with its old content. The
 # reverted list is empty, so nothing can be deleted, and the plan guard accepts
 # it. This covers check-dns-plan.jq only. A real rollback also passes
 # dns-imports.jq, the no-destructive guard, and apply-dns.sh's recovery-generation
 # check, which is why the cutover's recovery package must be retained first
-# (dns.tf, docs/runbooks/bootstrap-and-recovery.md).
+# (docs/runbooks/bootstrap-and-recovery.md, "Company Email MX cutover").
 printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
 { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
   change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | plan | check
@@ -297,21 +305,25 @@ printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never
 
 # 4. The declared mail records are the ones the company Email depends on: the
 # domain's mail goes to the platform's mail server alone (platform#5481).
-# Exactly one MX record is declared in the .tf files, and it is the apex record
-# delivering to the platform's mail server, with priority 10. Records in the
-# private configuration are outside this check.
+# Exactly one MX record is declared literally in the .tf files, and it is the
+# apex record delivering to the platform's mail server, with priority 10. Records
+# in the private configuration, and a type built from an expression, are outside
+# this check.
 [[ $(cat "$root"/*.tf | grep -cE '^[[:space:]]*type[[:space:]]*=[[:space:]]*"[Mm][Xx]"') -eq 1 ]]
 mx_block=$(awk '/^resource "cloudflare_dns_record" "mail_mx_01" \{/{p=1} p{print} p&&/^\}/{exit}' "$root/dns.tf")
 grep -qE '^[[:space:]]*name[[:space:]]*=[[:space:]]*"devantler\.tech"' <<<"$mx_block"
 grep -qE '^[[:space:]]*type[[:space:]]*=[[:space:]]*"MX"' <<<"$mx_block"
 grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"mail\.devantler\.tech"' <<<"$mx_block"
 grep -qE '^[[:space:]]*priority[[:space:]]*=[[:space:]]*10$' <<<"$mx_block"
-if grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"[^"]*mail\.icloud\.com"' "$root"/*.tf; then exit 1; fi
+if grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"[^"]*mail\.icloud\.com\.?"' "$root"/*.tf; then exit 1; fi
+# Until iCloud is retired, its SPF include and DKIM record stay declared.
+grep -qF 'content  = "\"v=spf1 include:icloud.com ~all\""' "$root/dns.tf"
+grep -qF 'content  = "sig1.dkim.devantler.tech.at.icloudmailadmin.com"' "$root/dns.tf"
 # A record the list retires is no longer declared, so a later retirement of
 # another record, and removing this entry once its deletion is applied, both
 # stay valid.
 while IFS= read -r retired; do
-  if grep -qF "resource \"cloudflare_dns_record\" \"$retired\"" "$root"/*.tf; then
+  if grep -qE "^[[:space:]]*resource[[:space:]]+\"cloudflare_dns_record\"[[:space:]]+\"$retired\"" "$root"/*.tf; then
     printf 'FAIL: %s is retired but still declared\n' "$retired" >&2; exit 1
   fi
 done < <(jq -r '.retire[].address | ltrimstr("cloudflare_dns_record.")' "$root/.github/dns-retirements.json")
