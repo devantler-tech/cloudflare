@@ -309,22 +309,26 @@ printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never
 # apex record delivering to the platform's mail server, with priority 10. Records
 # in the private configuration, and a type built from an expression, are outside
 # this check.
-[[ $(cat "$root"/*.tf | sed -E 's/^[[:space:]]*#.*//' | grep -oE '(^|[^[:alnum:]_])type[[:space:]]*=[[:space:]]*"[Mm][Xx]"' | wc -l) -eq 1 ]]
+need() { printf 'FAIL: declared Email records: %s\n' "$1" >&2; exit 1; }
+[[ $(cat "$root"/*.tf | sed -E 's/^[[:space:]]*#.*//' | grep -oE '(^|[^[:alnum:]_])type[[:space:]]*=[[:space:]]*"[Mm][Xx]"' | wc -l) -eq 1 ]] ||
+  need 'exactly one MX record is declared'
 mx_block=$(awk '/^resource "cloudflare_dns_record" "mail_mx_01" \{/{p=1} p{print} p&&/^\}/{exit}' "$root/dns.tf")
-grep -qE '^[[:space:]]*name[[:space:]]*=[[:space:]]*"devantler\.tech"' <<<"$mx_block"
-grep -qE '^[[:space:]]*type[[:space:]]*=[[:space:]]*"MX"' <<<"$mx_block"
-grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"mail\.devantler\.tech"' <<<"$mx_block"
-grep -qE '^[[:space:]]*priority[[:space:]]*=[[:space:]]*10$' <<<"$mx_block"
-if grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"[^"]*mail\.icloud\.com\.?"' "$root"/*.tf; then exit 1; fi
+for rule in 'name="devantler\.tech"' 'type="MX"' 'content="mail\.devantler\.tech"' 'priority=10'; do
+  grep -qE "^[[:space:]]*${rule%%=*}[[:space:]]*=[[:space:]]*${rule#*=}\$" <<<"$mx_block" ||
+    need "mail_mx_01 has ${rule//\\/}"
+done
+if grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"[^"]*mail\.icloud\.com\.?"' "$root"/*.tf; then
+  need 'no record delivers to iCloud mail'
+fi
 # Until iCloud is retired, its SPF include and DKIM record stay declared.
-grep -qF 'content  = "\"v=spf1 include:icloud.com ~all\""' "$root/dns.tf"
-grep -qF 'content  = "sig1.dkim.devantler.tech.at.icloudmailadmin.com"' "$root/dns.tf"
+grep -qF 'content  = "\"v=spf1 include:icloud.com ~all\""' "$root/dns.tf" || need 'the iCloud SPF include stays'
+grep -qF 'content  = "sig1.dkim.devantler.tech.at.icloudmailadmin.com"' "$root/dns.tf" || need 'the iCloud DKIM record stays'
 # A record the list retires is no longer declared, so a later retirement of
 # another record, and removing this entry once its deletion is applied, both
 # stay valid.
 while IFS= read -r retired; do
   if grep -qE "^[[:space:]]*resource[[:space:]]+\"cloudflare_dns_record\"[[:space:]]+\"$retired\"" "$root"/*.tf; then
-    printf 'FAIL: %s is retired but still declared\n' "$retired" >&2; exit 1
+    need "$retired is retired but still declared"
   fi
 done < <(jq -r '.retire[].address | ltrimstr("cloudflare_dns_record.")' "$root/.github/dns-retirements.json")
 if grep -q '"_externaldns.devantler.tech"' "$root/dns.tf"; then exit 1; fi
