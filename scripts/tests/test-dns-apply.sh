@@ -220,7 +220,11 @@ platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech
   printf '%s\n' "$retire_mx02"; } | plan | check
 # The cutover rolls back with a revert of dns.tf and its retirement entry: mx01
 # returns to iCloud in place and mx02 is created again with its old content. The
-# reverted list is empty, so nothing can be deleted, and the plan is accepted.
+# reverted list is empty, so nothing can be deleted, and the plan guard accepts
+# it. This covers check-dns-plan.jq only. A real rollback also passes
+# dns-imports.jq, the no-destructive guard, and apply-dns.sh's recovery-generation
+# check, which is why the cutover's recovery package must be retained first
+# (dns.tf, docs/runbooks/bootstrap-and-recovery.md).
 printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
 { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
   change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | plan | check
@@ -293,7 +297,13 @@ printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never
 
 # 4. The declared mail records are the ones the company Email depends on: the
 # domain's mail goes to the platform's mail server alone (platform#5481).
-grep -q 'content  = "mail.devantler.tech"' "$root/dns.tf"
+# Exactly one MX record is declared, and it is the apex record delivering to the
+# platform's mail server, with priority 10.
+[[ $(grep -cE '^  type +=[[:space:]]*"MX"' "$root/dns.tf") -eq 1 ]]
+mx_block=$(awk '/^resource "cloudflare_dns_record" "mail_mx_01" \{/{p=1} p{print} p&&/^\}/{exit}' "$root/dns.tf")
+grep -qE '^  name +=[[:space:]]*"devantler\.tech"' <<<"$mx_block"
+grep -qE '^  content +=[[:space:]]*"mail\.devantler\.tech"' <<<"$mx_block"
+grep -qE '^  priority +=[[:space:]]*10$' <<<"$mx_block"
 if grep -q 'content  = "[^"]*mail\.icloud\.com"' "$root/dns.tf"; then exit 1; fi
 jq -e '.retire == [{"address":"cloudflare_dns_record.mail_mx_02","name":"devantler.tech","type":"MX","content":"mx02.mail.icloud.com"}]' "$root/.github/dns-retirements.json" >/dev/null
 if grep -q '"_externaldns.devantler.tech"' "$root/dns.tf"; then exit 1; fi

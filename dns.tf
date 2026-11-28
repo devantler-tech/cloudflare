@@ -62,9 +62,22 @@ resource "cloudflare_dns_record" "ksail_docs" {
 # Company Email is delivered to the platform's own mail server
 # (devantler-tech/platform#5481); mail.devantler.tech is published by the
 # platform. The former second iCloud MX record is retired through
-# .github/dns-retirements.json. Rollback: revert this change, which points this
-# record back to mx01.mail.icloud.com and recreates mx02.mail.icloud.com. The
-# iCloud SPF include and DKIM record below stay until iCloud is retired.
+# .github/dns-retirements.json. The iCloud SPF include and DKIM record below stay
+# until iCloud is retired, and no iCloud mail is deleted by this change.
+#
+# Rollback: revert this change, which points this record back to
+# mx01.mail.icloud.com and recreates mx02.mail.icloud.com. Two limits apply:
+# - The apply first checks that the live state equals the generation retained in
+#   recovery/backend-source/manifest.json. So the rollback apply is refused until
+#   the cutover's encrypted recovery package (the workflow's
+#   `encrypted-dns-recovery` artifact) has been authenticated with the
+#   independently held key and retained in its own pull request. Have that step
+#   ready before the cutover, so the rollback is open soon after.
+# - Until that retention merges, the only instant rollback is an edit of the MX
+#   records in the Cloudflare dashboard by the account owner, reconciled in code
+#   afterwards.
+# The retirement entry stays until the rollback window closes; AGENTS.md's
+# "remove an entry once its deletion is applied" applies after that.
 resource "cloudflare_dns_record" "mail_mx_01" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"
