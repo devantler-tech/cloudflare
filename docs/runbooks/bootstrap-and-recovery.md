@@ -444,36 +444,44 @@ The MX for `devantler.tech` moves from iCloud to the platform's mail server
 performs the cutover, so merge it only when the apply can follow straight away.
 
 Before the merge, from outside the platform, check that `mail.devantler.tech` has
-`A` and `AAAA` records that are not proxied and that it answers on port 25.
+`A` and `AAAA` records that are not proxied, that a message sent directly to it over
+STARTTLS for a real address arrives in the mailbox, and that it refuses an unknown
+address and refuses to relay to another domain. Without the delivery check, a server
+that rejects mail would only be noticed after senders get permanent bounces.
 
 1. Dispatch `plan` / `PLAN_DNS`. It must show exactly one `mail_mx_01` update and
    one listed `mail_mx_02` retirement. Then dispatch `apply` / `APPLY_DNS`.
-2. Check on 1.1.1.1 and 8.8.8.8 that the MX is `10 mail.devantler.tech`. Senders
-   that cached the old answer keep delivering to iCloud for up to its one-hour
-   TTL. iCloud keeps those messages; run the history copy again after that hour.
+2. Check on 1.1.1.1 and 8.8.8.8 that the MX is `10 mail.devantler.tech`, then send a
+   message from an outside mailbox and confirm that it arrives. Senders that cached
+   the old answer keep delivering to iCloud for up to its one-hour TTL. iCloud keeps
+   those messages; run the history copy again after that hour.
 3. The same day, retain the apply's `after` package from `encrypted-dns-change` in
    `recovery/backend-source/` through a signed, data-only pull request. Authenticate
    it with the independent identity first, and the `recovered` package from
    `encrypted-dns-recovery` too if the apply succeeded. The artifacts expire after
    7 days, and until this merges every DNS run is refused.
 
-To roll back, revert the cutover pull request, plan and apply. If the retention
-pull request has not merged yet, the revert must carry the authenticated `after`
-package itself. The revert points `mail_mx_01` back to `mx01.mail.icloud.com` and
-creates `mail_mx_02` again. Until it merges, the account owner can only edit the MX
-records by hand in the Cloudflare dashboard: the apex MX back to
+Rolling back means restoring the previous records: `mail_mx_01` on
+`mx01.mail.icloud.com`, `mail_mx_02` declared again, and an empty retirement list.
+Revert the cutover pull request, or restore those lines by hand if a later change
+(the TTL, the retirement entry) edited them, and keep this section. Plan and apply.
+If the retention pull request has not merged yet, the rollback must carry the
+authenticated `after` package itself. Until it merges, the account owner can only
+edit the MX records by hand in the Cloudflare dashboard: the apex MX back to
 `mx01.mail.icloud.com`, and `mx02.mail.icloud.com` created with priority 10, TTL
-3600, not proxied and without a comment, because any other value makes the revert
+3600, not proxied and without a comment, because any other value makes the rollback
 refuse it as a changing import. Dispatch no DNS run between that edit and the
-revert's merge: it would undo the edit. Resolvers follow within 5 minutes of the
-live record changing, or within an hour once the TTL is back to 3600. Messages the
+rollback's merge: it would put `mail_mx_01` back on the platform, leave the
+hand-made `mx02` live and split mail. Resolvers follow within 5 minutes of the live
+record changing, or within an hour once the TTL is back to 3600. Messages the
 platform received stay in its mailbox; there is no copy back to iCloud.
 
 If the apply fails or stops part-way, do not dispatch again: follow the failed-apply
 steps above. If only `mail_mx_01` moved, two MX records of equal priority are live and
-mail splits between the platform and iCloud. If only `mail_mx_02` was retired, all
-mail goes to `mx01.mail.icloud.com`. Neither loses mail: iCloud keeps what it
-receives, and the history copy is run again.
+mail splits between the platform and iCloud; with the delivery check above done,
+neither side loses any, and the history copy is run again. If the platform rejects
+mail, restore the MX by hand at once. If only `mail_mx_02` was retired, all mail goes
+to `mx01.mail.icloud.com`.
 
 ## Recovery
 
