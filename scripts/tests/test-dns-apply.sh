@@ -215,8 +215,22 @@ listed .
 printf '%s\n' "$noop_import" "$retire_mx02" | plan | check
 # The company Email cutover: mx01 moves in place and mx02 is retired.
 printf '%s\n' '[]' > "$scratch/imports.json"
-{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" '{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":3600}' null
+platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":3600}'
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
   printf '%s\n' "$retire_mx02"; } | plan | check
+# The cutover rolls back with a revert of dns.tf and its retirement entry: mx01
+# returns to iCloud in place and mx02 is created again with its old content. The
+# reverted list is empty, so nothing can be deleted, and the plan is accepted.
+printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
+  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | plan | check
+# The rollback cannot smuggle a deletion: with the reverted, empty list, a
+# deleted mail record is refused however the plan is arranged.
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
+  printf '%s\n' "$retire_mx02"; } | reject "rollback that deletes mx02"
+{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["delete"]' "$platform_mx" null null
+  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | reject "rollback that deletes mx01"
+listed .
 printf '%s\n' "[{\"address\":\"cloudflare_dns_record.mail_mx_01\",\"id\":\"$import_id\"}]" > "$scratch/imports.json"
 for name in Devantler.Tech. @; do
   listed ".name=\"$name\""
