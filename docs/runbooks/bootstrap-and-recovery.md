@@ -437,65 +437,48 @@ nothing but a DNS record is ever deleted. The list holds at most 20 entries
 with unique addresses and nothing else; a malformed list refuses every run.
 Once the deletion is applied, remove its entry in a later change.
 
-### Company Email MX cutover
+### Company Email records
 
-The MX for `devantler.tech` moves from iCloud to the platform's mail server
-(devantler-tech/platform#5481). Once the change is on `main`, any DNS apply
-performs the cutover, so merge it only when the apply can follow straight away.
+The company's mail for `devantler.tech` is delivered to the platform's own mail
+server and sent through Amazon SES (devantler-tech/platform#5481). The MX moved from
+iCloud on 28 November 2026. The addresses were removed from iCloud on 29 November
+2026, so **iCloud is no longer a fallback**: never point the MX back at it, because
+it would refuse the mail. When the mail server is down, senders retry for days;
+restore the server instead of moving the MX.
 
-Before the merge, from outside the platform, check that:
+- **MX:** `10 mail.devantler.tech`, the only one.
+- **SPF:** `v=spf1 -all`. SES uses `bounce.devantler.tech`, with its own SPF record,
+  as the envelope domain, so no server needs the domain itself.
+- **DKIM:** the SES records, which external-dns owns. The mail server signs nothing.
+- **DMARC:** `p=quarantine`, so mail that claims the domain and passes neither check
+  goes to spam. SES passes both, and its users are the mail server, the business
+  site and the customer sign-in. Give any other service that should send as the
+  domain its own DKIM record first.
 
-- `mail.devantler.tech` has `A` and `AAAA` records that are not proxied;
-- the server accepts every address and alias configured in iCloud, any catch-all
-  included; without a catch-all it refuses an unknown address;
-- a message sent directly to it over STARTTLS arrives in the mailbox;
-- it refuses to relay to another domain.
+After an apply that changes these records:
 
-Without the delivery check, a server that rejects mail would only be noticed after
-senders get permanent bounces.
-
-1. Dispatch `plan` / `PLAN_DNS`. It must show exactly one `mail_mx_01` update and
-   one listed `mail_mx_02` retirement. Then dispatch `apply` / `APPLY_DNS`.
-2. Check on 1.1.1.1 and 8.8.8.8 that the MX is `10 mail.devantler.tech`, then send a
-   message from an outside mailbox and confirm that it arrives. Senders that cached
-   the old answer keep delivering to iCloud for up to its one-hour TTL. iCloud keeps
-   those messages; run the history copy again after that hour.
-3. The same day, retain the apply's `after` package from `encrypted-dns-change` in
-   `recovery/backend-source/` through a signed, data-only pull request. Authenticate
-   it with the independent identity first, and the `recovered` package from
+1. Check the records on 1.1.1.1 and 8.8.8.8, and after the old TTL send one message
+   from the company mailbox to an outside mailbox. Its headers must say `spf=pass`,
+   `dkim=pass` and `dmarc=pass`.
+2. The same day, retain the apply's `after` package from `encrypted-dns-change` in
+   `recovery/backend-source/` through a signed pull request. Authenticate it with the
+   independent identity first, and the `recovered` package from
    `encrypted-dns-recovery` too if the apply succeeded. The artifacts expire after
    7 days, and until this merges every DNS run is refused.
-4. While `devantler.tech` stays configured in iCloud, iCloud may deliver mail from
-   its own users to its own mailbox whatever the MX says. Send a message from an
-   iCloud account and see where it arrives. If it lands in iCloud, keep running the
-   history copy until the domain is removed from iCloud.
-5. Once the deletion is applied, remove the `mail_mx_02` retirement entry. Once
-   delivery is proven, set the TTL back to 3600. Both fit in the next DNS change.
 
-Rolling back means restoring the previous records: `mail_mx_01` on
-`mx01.mail.icloud.com`, `mail_mx_02` declared again, and an empty retirement list.
-Revert the cutover pull request, or restore those lines and section 4 of
-`scripts/tests/test-dns-apply.sh` by hand if a later change edited them, and keep
-this section. Plan and apply. If the retention pull request has not merged yet, the
-rollback must carry the authenticated `after` package itself.
+To undo such a change, revert its pull request, including section 4 of
+`scripts/tests/test-dns-apply.sh`, then plan and apply. If the retention pull request
+has not merged yet, the revert must carry the authenticated `after` package itself.
+Until the revert merges, the account owner can edit a record by hand in the
+Cloudflare dashboard, for example DMARC back to `p=none` if genuine mail lands in
+spam. Dispatch no DNS run between that edit and the revert's merge: it would undo the
+edit.
 
-Until the rollback merges, the account owner can only edit the MX records by hand in
-the Cloudflare dashboard: the apex MX back to `mx01.mail.icloud.com`, and
-`mx02.mail.icloud.com` created with priority 10, TTL 3600, not proxied and without a
-comment, because any other value makes the rollback refuse it as a changing import.
-Dispatch no DNS run between that edit and the rollback's merge: it would put
-`mail_mx_01` back on the platform, leave the hand-made `mx02` live and split mail.
-Resolvers follow within 5 minutes of the live record changing, or within an hour
-once the TTL is back to 3600. Messages the platform received stay in its mailbox;
-there is no copy back to iCloud.
-
-If the apply fails or stops part-way, do not dispatch again: follow the failed-apply
-steps above. The `after` package is what the state holds whatever the zone was
-edited to since, so retain that one even after a hand edit. If only `mail_mx_01`
-moved, two MX records of equal priority are live and mail splits between the
-platform and iCloud; with the checks above done, neither side loses any, and the
-history copy is run again. If the platform rejects mail, restore the MX by hand at
-once. If only `mail_mx_02` was retired, all mail goes to `mx01.mail.icloud.com`.
+If an apply fails or stops part-way, follow the failed-apply steps above and do not
+dispatch again. The `after` package is what the state holds whatever the zone was
+edited to since, so retain that one even after a hand edit. The one exception is an
+`errored.tfstate` in its evidence: OpenTofu could not save to R2 then, so compare both
+with the live zone and retain the one that matches.
 
 ## Recovery
 
