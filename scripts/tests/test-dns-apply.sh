@@ -218,21 +218,21 @@ printf '%s\n' '[]' > "$scratch/imports.json"
 platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":300}'
 { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
   printf '%s\n' "$retire_mx02"; } | plan | check
-# The same cutover passes with the repository's own list while it names mx02 by
-# address or by content, so a typo in the other field fails here, not in the
-# confirmed apply. A later retirement of another record does not enter this case.
-if jq -e 'any(.retire[]; .address=="cloudflare_dns_record.mail_mx_02" or .content=="mx02.mail.icloud.com")' "$root/.github/dns-retirements.json" >/dev/null; then
-  cp "$root/.github/dns-retirements.json" "$scratch/retirements.json"
-  { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
-    printf '%s\n' "$retire_mx02"; } | plan | check
-fi
-# The cutover rolls back with a revert of dns.tf and its retirement entry: mx01
-# returns to iCloud in place and mx02 is created again with its old content. The
-# reverted list is empty, so nothing can be deleted, and the plan guard accepts
-# it. This covers check-dns-plan.jq only. A real rollback also passes
+# The repository's own list admits exactly the change dns.tf declares: the iCloud
+# DKIM record, as it is live, is retired while the mail records change in place.
+# It is checked whatever the list says, so a missing or wrong entry fails here,
+# not in the confirmed apply. Remove this case together with the list's entry.
+cp "$root/.github/dns-retirements.json" "$scratch/retirements.json"
+live_dkim='{"name":"sig1._domainkey.devantler.tech","type":"CNAME","content":"sig1.dkim.devantler.tech.at.icloudmailadmin.com"}'
+old_spf='{"name":"devantler.tech","type":"TXT","content":"\"v=spf1 include:icloud.com ~all\""}'
+new_spf='{"name":"devantler.tech","type":"TXT","content":"\"v=spf1 -all\""}'
+{ change cloudflare_dns_record.mail_dkim_sig1 cloudflare_dns_record '["delete"]' "$live_dkim" null null
+  change cloudflare_dns_record.mail_spf cloudflare_dns_record '["update"]' "$old_spf" "$new_spf" null; } | plan | check
+# Reverting a retirement declares the record again: it is created with its old
+# content, the reverted list is empty, so nothing can be deleted, and the plan
+# guard accepts it. This covers check-dns-plan.jq only. A real revert also passes
 # dns-imports.jq, the no-destructive guard, and apply-dns.sh's recovery-generation
-# check, which is why the cutover's recovery package must be retained first
-# (docs/runbooks/bootstrap-and-recovery.md, "Company Email MX cutover").
+# check, which is why an apply's recovery package must be retained first.
 printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
 { change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
   change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | plan | check
@@ -312,17 +312,31 @@ printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never
 need() { printf 'FAIL: declared Email records: %s\n' "$1" >&2; exit 1; }
 [[ $(cat "$root"/*.tf | sed -E 's/^[[:space:]]*#.*//' | grep -oE '(^|[^[:alnum:]_])type[[:space:]]*=[[:space:]]*"[Mm][Xx]"' | wc -l) -eq 1 ]] ||
   need 'exactly one MX record is declared'
-mx_block=$(awk '/^resource "cloudflare_dns_record" "mail_mx_01" \{/{p=1} p{print} p&&/^\}/{exit}' "$root/dns.tf")
-for rule in 'name="devantler\.tech"' 'type="MX"' 'content="mail\.devantler\.tech"' 'priority=10'; do
-  grep -qE "^[[:space:]]*${rule%%=*}[[:space:]]*=[[:space:]]*${rule#*=}\$" <<<"$mx_block" ||
-    need "mail_mx_01 has ${rule//\\/}"
-done
-if grep -qE '^[[:space:]]*content[[:space:]]*=[[:space:]]*"[^"]*mail\.icloud\.com\.?"' "$root"/*.tf; then
-  need 'no record delivers to iCloud mail'
+# declares <resource> <attribute> <value as written>: the resource's own block sets it.
+declares() {
+  local block line
+  block=$(awk -v open="resource \"cloudflare_dns_record\" \"$1\" {" '$0==open{p=1} p{print} p&&/^\}/{exit}' "$root/dns.tf")
+  while IFS= read -r line; do
+    [[ $line =~ ^[[:space:]]*$2[[:space:]]*=[[:space:]]*(.*)$ && ${BASH_REMATCH[1]} == "$3" ]] && return 0
+  done <<<"$block"
+  need "$1 has $2=$3"
+}
+declares mail_mx_01 name '"devantler.tech"'
+declares mail_mx_01 type '"MX"'
+declares mail_mx_01 content '"mail.devantler.tech"'
+declares mail_mx_01 priority 10
+# No server sends with the domain itself as the envelope domain: company mail goes
+# out through SES under bounce.devantler.tech. Mail that fails DMARC is quarantined.
+declares mail_spf name '"devantler.tech"'
+declares mail_spf type '"TXT"'
+declares mail_spf content '"\"v=spf1 -all\""'
+declares mail_dmarc name '"_dmarc.devantler.tech"'
+declares mail_dmarc type '"TXT"'
+declares mail_dmarc content '"\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""'
+# iCloud neither receives nor sends for the domain, in any case or position.
+if sed -E 's/(^|[[:space:]])#.*//' "$root"/*.tf | grep -qi 'icloud'; then
+  need 'no record names iCloud'
 fi
-# Until iCloud is retired, its SPF include and DKIM record stay declared.
-grep -qF 'content  = "\"v=spf1 include:icloud.com ~all\""' "$root/dns.tf" || need 'the iCloud SPF include stays'
-grep -qF 'content  = "sig1.dkim.devantler.tech.at.icloudmailadmin.com"' "$root/dns.tf" || need 'the iCloud DKIM record stays'
 # A record the list retires is no longer declared, so a later retirement of
 # another record, and removing this entry once its deletion is applied, both
 # stay valid.

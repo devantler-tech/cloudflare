@@ -61,18 +61,18 @@ resource "cloudflare_dns_record" "ksail_docs" {
 
 # Company Email is delivered to the platform's own mail server
 # (devantler-tech/platform#5481); mail.devantler.tech is published by the
-# platform. The former second iCloud MX record is retired through
-# .github/dns-retirements.json. The iCloud SPF include and DKIM record below stay
-# until iCloud is retired. The short TTL keeps a rollback quick; raise it to 3600
-# once the change is settled. Cutover, rollback and failure handling: "Company
-# Email MX cutover" in docs/runbooks/bootstrap-and-recovery.md.
+# platform. It sends through Amazon SES, whose DKIM and `bounce` records
+# external-dns owns. Nothing sends with devantler.tech itself as the envelope
+# domain, so its SPF record authorizes no server. The iCloud DKIM record is
+# retired through .github/dns-retirements.json. Changes and failure handling:
+# "Company Email records" in docs/runbooks/bootstrap-and-recovery.md.
 resource "cloudflare_dns_record" "mail_mx_01" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"
   type     = "MX"
   content  = "mail.devantler.tech"
   priority = 10
-  ttl      = 300
+  ttl      = 3600
   proxied  = false
   settings = {}
 }
@@ -81,7 +81,7 @@ resource "cloudflare_dns_record" "mail_spf" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"
   type     = "TXT"
-  content  = "\"v=spf1 include:icloud.com ~all\""
+  content  = "\"v=spf1 -all\""
   ttl      = 3600
   proxied  = false
   settings = {}
@@ -91,20 +91,10 @@ resource "cloudflare_dns_record" "mail_dmarc" {
   zone_id  = cloudflare_zone.primary.id
   name     = "_dmarc.devantler.tech"
   type     = "TXT"
-  content  = "\"v=DMARC1; p=none; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""
+  content  = "\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""
   ttl      = 1
   proxied  = false
   settings = {}
-}
-
-resource "cloudflare_dns_record" "mail_dkim_sig1" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "sig1._domainkey.devantler.tech"
-  type     = "CNAME"
-  content  = "sig1.dkim.devantler.tech.at.icloudmailadmin.com"
-  ttl      = 3600
-  proxied  = false
-  settings = { flatten_cname = false }
 }
 
 resource "cloudflare_dns_record" "apple_domain" {

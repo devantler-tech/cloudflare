@@ -1,10 +1,10 @@
 {
   "retire": [
     {
-      "address": "cloudflare_dns_record.mail_mx_02",
-      "name": "devantler.tech",
-      "type": "MX",
-      "content": "mx02.mail.icloud.com"
+      "address": "cloudflare_dns_record.mail_dkim_sig1",
+      "name": "sig1._domainkey.devantler.tech",
+      "type": "CNAME",
+      "content": "sig1.dkim.devantler.tech.at.icloudmailadmin.com"
     }
   ]
 }
