@@ -102,9 +102,8 @@ cat >"$scratch/bin/curl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-IFS= read -r authorization
-[[ $authorization == 'header = "Authorization: Bearer synthetic-cloudflare-plan-token"' ]]
-header='' request_body=''
+authorization=$(cat)
+header='' request_body='' signing=''
 while (($#)); do
   case $1 in
     --request) method=$2; shift ;;
@@ -112,10 +111,14 @@ while (($#)); do
     --output) output=$2; shift ;;
     --header) header=$2; shift ;;
     --data-binary) request_body=${2#@}; shift ;;
+    --aws-sigv4) signing=$2; shift ;;
   esac
   shift
 done
 prefix=https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+if [[ $url == "$prefix/"* ]]; then
+  [[ $authorization == 'header = "Authorization: Bearer synthetic-cloudflare-plan-token"' ]]
+fi
 case "$method $url" in
   "GET $prefix/r2/buckets/fixture-portal-journal")
     [[ $header == 'cf-r2-jurisdiction: eu' ]]
@@ -132,9 +135,27 @@ case "$method $url" in
     printf 200
     ;;
   "POST $prefix/r2/temp-access-credentials")
-    jq -e '.permission=="object-read-only" and .prefixes==["cloudflare/"] and .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "$request_body" >/dev/null
+    jq -e '.permission=="object-read-only" and .prefixes==null and .objects==["cloudflare/production.tfstate"] and .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "$request_body" >/dev/null
     jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"$output"
     printf 200
+    ;;
+  'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
+    expected=$(printf '%s\n' 'user = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'header = "x-amz-security-token: SYNTHETIC_SESSION_TOKEN"')
+    [[ $signing == aws:amz:auto:s3 && $authorization == "$expected" ]]
+    printf '%s\n' 'state GET' >>"$base/state-calls"
+    case $(cat "$base/scenario") in
+      unavailable-state) printf '%s' '<Error>AccessDenied</Error>' >"$output"; printf 403 ;;
+      duplicate-state) printf '%s' '{"serial":2,"serial":3}' >"$output"; printf 200 ;;
+      changed-state)
+        if [[ $(wc -l <"$base/state-calls") -eq 2 ]]; then
+          jq '.serial+=1' "$base/state.json" >"$output"
+        else
+          cp "$base/state.json" "$output"
+        fi
+        printf 200
+        ;;
+      *) cp "$base/state.json" "$output"; printf 200 ;;
+    esac
     ;;
   *) exit 31 ;;
 esac
@@ -151,17 +172,9 @@ case "${dir##*/} $*" in
   'work version -json')
     printf '%s\n' '{"terraform_version":"1.12.6"}'
     ;;
-  'remote init -input=false -no-color -backend-config='*)
-    [[ ${AWS_ACCESS_KEY_ID:-} == aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa && -z ${CLOUDFLARE_API_TOKEN:-} ]]
-    grep -Fxq 'use_lockfile = false' "${4#-backend-config=}"
-    ;;
   'remote state pull')
-    [[ ${AWS_SESSION_TOKEN:-} == SYNTHETIC_SESSION_TOKEN && -z ${CLOUDFLARE_API_TOKEN:-} ]]
-    if [[ $(cat "$base/scenario") == changed-state && $(grep -c '^remote state pull$' "$base/tofu-calls") == 2 ]]; then
-      jq '.serial+=1' "$base/state.json"
-    else
-      cat "$base/state.json"
-    fi
+    [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
+    cat "$dir/terraform.tfstate"
     ;;
   'work init -input=false -lockfile=readonly -no-color')
     [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
@@ -194,6 +207,7 @@ run_proposal() {
   local scenario=$1
   printf '%s\n' "$scenario" >"$scratch/scenario"
   : >"$scratch/tofu-calls"
+  : >"$scratch/state-calls"
   "${dispatch[@]}" PATH="$scratch/bin:$PATH" TF_CLI_ARGS_plan='-target=ignored' \
     CLOUDFLARE_API_TOKEN=synthetic-cloudflare-plan-token \
     CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$scratch/configuration.json")" \
@@ -201,10 +215,14 @@ run_proposal() {
     OUTPUT_DIR="$scratch/result-$scenario" bash "$planner" "$scratch/root" >"$scratch/run.out" 2>&1
 }
 
-run_proposal accepted
+if ! run_proposal accepted; then
+  cat "$scratch/run.out" >&2
+  exit 1
+fi
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=ENCRYPTED provider_writes=0' "$scratch/run.out"
 [[ $(wc -l <"$scratch/run.out") -eq 1 ]]
 [[ $(grep -c '^remote state pull$' "$scratch/tofu-calls") -eq 2 ]]
+[[ $(grep -c '^state GET$' "$scratch/state-calls") -eq 2 ]]
 age -d -i "$scratch/identity" "$scratch/result-accepted/configuration.json.age" >"$scratch/recovered-configuration.json"
 cmp "$scratch/desired.json" "$scratch/recovered-configuration.json"
 age -d -i "$scratch/identity" "$scratch/result-accepted/plan.json.age" >"$scratch/recovered-plan.json"
@@ -219,7 +237,7 @@ jq -e --arg state "$(state_hash "$scratch/state.json")" --arg plan "$(state_hash
   and .resourceCreates==2 and .resourceUpdates==0 and .resourceDeletes==0
 ' "$scratch/result-accepted/manifest.json" >/dev/null
 
-for scenario in occupied unrelated-plan changed-state; do
+for scenario in occupied unavailable-state duplicate-state unrelated-plan changed-state; do
   if run_proposal "$scenario"; then
     printf 'FAIL: planner exported an unsafe proposal: %s\n' "$scenario" >&2
     exit 1
@@ -227,8 +245,10 @@ for scenario in occupied unrelated-plan changed-state; do
   [[ ! -e "$scratch/result-$scenario" ]]
   case $scenario in
     occupied) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"; [[ ! -s "$scratch/tofu-calls" ]] ;;
+    unavailable-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-read' "$scratch/run.out" ;;
+    duplicate-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-parse' "$scratch/run.out" ;;
     unrelated-plan) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out" ;;
-    changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=recheck' "$scratch/run.out" ;;
+    changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-changed' "$scratch/run.out" ;;
   esac
 done
 printf '%s\n' 'PASS: a new journal yields encrypted evidence only from a read-only state session and an unchanged retained generation.'
