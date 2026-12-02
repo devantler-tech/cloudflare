@@ -37,6 +37,13 @@ and accepts an unchanged plan after provisioning. Run the check against private
 plan JSON with `jq -se --arg account "$account_id" --arg bucket "$bucket_name" -f scripts/check-portal-journal-plan.jq "$plan_file"`.
 The protected workflow owns plan generation, state custody and apply.
 
+The **Portal journal plan** workflow accepts `PLAN_PORTAL_JOURNAL` from the
+confirmed maintainer on `main`. Set `CLOUDFLARE_PORTAL_JOURNAL_BUCKET` to the
+approved private bucket name. The workflow reads the authoritative state
+through a short-lived read-only session, checks its retained digest and plans
+against a local copy. It checks the source state again before handing over the
+encrypted proposed variables, plan and digest manifest for review.
+
 ## Check the configuration locally
 
 This is the first thing to run, and it needs no credentials, no Cloudflare

@@ -1,0 +1,234 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+# shellcheck source=scripts/portal-journal-plan-common.sh
+source "$root/scripts/portal-journal-plan-common.sh"
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+
+mkdir "$scratch/root" "$scratch/root/.github" "$scratch/root/recovery"
+ln -s "$root/scripts" "$scratch/root/scripts"
+age-keygen -o "$scratch/identity" 2>/dev/null
+age-keygen -y "$scratch/identity" >"$scratch/root/.github/dns-recovery-recipient.txt"
+cat >"$scratch/state.json" <<'JSON'
+{"version":4,"terraform_version":"1.12.6","serial":2,"lineage":"12345678-1234-1234-1234-123456789abc","outputs":{},"resources":[{"mode":"managed","type":"cloudflare_zone","name":"primary","instances":[{"attributes":{"name":"example.invalid","account":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}]}]}
+JSON
+cat >"$scratch/configuration.json" <<'JSON'
+{"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","zone_name":"example.invalid","dns_records":{},"r2_buckets":{"cloudflare-bootstrap-state":{}},"r2_lifecycle_rules":{},"account_tokens":{}}
+JSON
+bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/root" "$scratch/state.json" "$scratch/configuration.json" \
+  "$scratch/root/recovery/backend-source" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 123456789 2026-11-02T12:00:00Z >/dev/null
+
+portal_journal_configuration "$scratch/root" "$scratch/configuration.json" fixture-portal-journal >"$scratch/desired.json"
+jq -e --slurpfile original "$scratch/configuration.json" '
+  .r2_buckets["fixture-portal-journal"] == {
+    jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true
+  }
+  and (del(.r2_buckets["fixture-portal-journal"]) == $original[0])
+' "$scratch/desired.json" >/dev/null
+
+reject_configuration() {
+  if portal_journal_configuration "$scratch/root" "$1" "$2" >"$scratch/unexpected.json"; then
+    printf 'FAIL: admitted %s\n' "$3" >&2
+    exit 1
+  fi
+  [[ ! -s "$scratch/unexpected.json" ]]
+}
+reject_configuration "$scratch/configuration.json" cloudflare-bootstrap-state 'the existing state bucket'
+reject_configuration "$scratch/configuration.json" 'outside/path' 'an invalid bucket name'
+jq '.account_id="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' "$scratch/configuration.json" >"$scratch/wrong-account.json"
+reject_configuration "$scratch/wrong-account.json" fixture-portal-journal 'an unrelated account configuration'
+
+portal_journal_state "$scratch/root" "$scratch/state.json"
+jq '.serial+=1' "$scratch/state.json" >"$scratch/newer-state.json"
+if portal_journal_state "$scratch/root" "$scratch/newer-state.json"; then
+  printf '%s\n' 'FAIL: accepted a live generation that lacked retained custody' >&2
+  exit 1
+fi
+jq '.resources[0].name="different-zone"' "$scratch/state.json" >"$scratch/other-state.json"
+if portal_journal_state "$scratch/root" "$scratch/other-state.json"; then
+  printf '%s\n' 'FAIL: accepted different state bytes with the same lineage and serial' >&2
+  exit 1
+fi
+printf '%s\n' 'PASS: portal journal proposals derive one bucket from authenticated retained configuration and state.'
+
+planner="$root/scripts/plan-portal-journal.sh"
+reject_dispatch() {
+  if "$@" bash "$planner" "$root" >"$scratch/rejected.out" 2>&1; then
+    printf '%s\n' 'FAIL: an unauthorized dispatch reached planning' >&2
+    exit 1
+  fi
+  grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=dispatch' "$scratch/rejected.out"
+}
+reject_dispatch env -i PATH="$PATH"
+dispatch=(
+  env -i PATH="$PATH" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+  GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1
+  RUNNER_ENVIRONMENT=github-hosted GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  GITHUB_RUN_ID=123456789 CONFIRMATION=PLAN_PORTAL_JOURNAL
+  GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/portal-journal-plan.yaml@refs/heads/main
+)
+reject_dispatch "${dispatch[@]}" CONFIRMATION=APPLY_PORTAL_JOURNAL
+reject_dispatch "${dispatch[@]}" GITHUB_ACTOR=another-actor
+reject_dispatch "${dispatch[@]}" GITHUB_RUN_ATTEMPT=2
+reject_dispatch "${dispatch[@]}" GITHUB_REF=refs/heads/proposal
+reject_dispatch "${dispatch[@]}" GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/dns-apply.yaml@refs/heads/main
+if "${dispatch[@]}" bash "$planner" "$root" >"$scratch/rejected.out" 2>&1; then
+  printf '%s\n' 'FAIL: missing private inputs allowed planning' >&2
+  exit 1
+fi
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=configuration' "$scratch/rejected.out"
+printf '%s\n' 'PASS: the read-only workflow refuses unauthorized dispatches before provider and state access.'
+
+# Run the real planner through synthetic provider and native CLI boundaries.
+# The fixture has no network path. Test shims record calls and authority.
+mkdir "$scratch/bin"
+touch "$scratch/root/main.tf" "$scratch/root/.terraform.lock.hcl"
+cat >"$scratch/bin/findmnt" <<'SH'
+#!/usr/bin/env bash
+[[ $* == '-n -o FSTYPE --target /dev/shm' ]] || exit 1
+printf '%s\n' tmpfs
+SH
+cat >"$scratch/bin/mktemp" <<'SH'
+#!/usr/bin/env bash
+base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [[ $# == 2 && $1 == -d && $2 == /dev/shm/cloudflare-portal-journal.XXXXXXXX ]]; then
+  exec /usr/bin/mktemp -d "$base/runner.XXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
+SH
+cat >"$scratch/bin/curl" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+IFS= read -r authorization
+[[ $authorization == 'header = "Authorization: Bearer synthetic-cloudflare-plan-token"' ]]
+header='' request_body=''
+while (($#)); do
+  case $1 in
+    --request) method=$2; shift ;;
+    --url) url=$2; shift ;;
+    --output) output=$2; shift ;;
+    --header) header=$2; shift ;;
+    --data-binary) request_body=${2#@}; shift ;;
+  esac
+  shift
+done
+prefix=https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+case "$method $url" in
+  "GET $prefix/r2/buckets/fixture-portal-journal")
+    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    if [[ $(cat "$base/scenario") == occupied ]]; then
+      printf '%s' '{"success":true,"result":{"name":"fixture-portal-journal"}}' >"$output"
+      printf 200
+    else
+      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+      printf 404
+    fi
+    ;;
+  "GET $prefix/tokens/verify")
+    printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"$output"
+    printf 200
+    ;;
+  "POST $prefix/r2/temp-access-credentials")
+    jq -e '.permission=="object-read-only" and .prefixes==["cloudflare/"] and .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "$request_body" >/dev/null
+    jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"$output"
+    printf 200
+    ;;
+  *) exit 31 ;;
+esac
+SH
+cat >"$scratch/bin/tofu" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+[[ $1 == -chdir=* && -z ${TF_CLI_ARGS_plan:-} ]]
+dir=${1#-chdir=}
+shift
+printf '%s %s\n' "${dir##*/}" "$*" >>"$base/tofu-calls"
+case "${dir##*/} $*" in
+  'work version -json')
+    printf '%s\n' '{"terraform_version":"1.12.6"}'
+    ;;
+  'remote init -input=false -no-color -backend-config='*)
+    [[ ${AWS_ACCESS_KEY_ID:-} == aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa && -z ${CLOUDFLARE_API_TOKEN:-} ]]
+    grep -Fxq 'use_lockfile = false' "${4#-backend-config=}"
+    ;;
+  'remote state pull')
+    [[ ${AWS_SESSION_TOKEN:-} == SYNTHETIC_SESSION_TOKEN && -z ${CLOUDFLARE_API_TOKEN:-} ]]
+    if [[ $(cat "$base/scenario") == changed-state && $(grep -c '^remote state pull$' "$base/tofu-calls") == 2 ]]; then
+      jq '.serial+=1' "$base/state.json"
+    else
+      cat "$base/state.json"
+    fi
+    ;;
+  'work init -input=false -lockfile=readonly -no-color')
+    [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
+    grep -Fxq '  backend "local" {}' "$dir/backend_override.tf"
+    ;;
+  'work plan -input=false -no-color -out=portal-journal.tfplan')
+    [[ ${CLOUDFLARE_API_TOKEN:-} == synthetic-cloudflare-plan-token && -z ${AWS_SESSION_TOKEN:-} ]]
+    cmp -s "$base/state.json" "$dir/terraform.tfstate"
+    printf '%s\n' 'synthetic private plan diagnostic'
+    ;;
+  'work show -json portal-journal.tfplan')
+    [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
+    jq -n --slurpfile config "$dir/production.auto.tfvars.json" --arg scenario "$(cat "$base/scenario")" '
+      def change($kind; $name; $item):
+        {address:($kind+"."+$name+"[\"fixture-portal-journal\"]"),type:$kind,mode:"managed",
+          provider_name:"registry.opentofu.org/cloudflare/cloudflare",
+          change:{actions:["create"],before:null,after:($item+{account_id:("a"*32),jurisdiction:"eu"})}};
+      {format_version:"1.2",errored:false,variables:($config[0]|map_values({value:.})),resource_changes:[
+        change("cloudflare_r2_bucket";"buckets";{name:"fixture-portal-journal"}),
+        change("cloudflare_r2_bucket_lock";"retention";{bucket_name:"fixture-portal-journal",
+          rules:[{id:"account-removal-retention",prefix:"",enabled:true,condition:{type:"Age",max_age_seconds:2592000}}]})]}
+      | if $scenario=="unrelated-plan" then .resource_changes += [{address:"cloudflare_dns_record.unrelated",change:{actions:["update"]}}] else . end'
+    ;;
+  *) exit 32 ;;
+esac
+SH
+chmod +x "$scratch/bin/"*
+
+run_proposal() {
+  local scenario=$1
+  printf '%s\n' "$scenario" >"$scratch/scenario"
+  : >"$scratch/tofu-calls"
+  "${dispatch[@]}" PATH="$scratch/bin:$PATH" TF_CLI_ARGS_plan='-target=ignored' \
+    CLOUDFLARE_API_TOKEN=synthetic-cloudflare-plan-token \
+    CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$scratch/configuration.json")" \
+    CLOUDFLARE_PORTAL_JOURNAL_BUCKET=fixture-portal-journal \
+    OUTPUT_DIR="$scratch/result-$scenario" bash "$planner" "$scratch/root" >"$scratch/run.out" 2>&1
+}
+
+run_proposal accepted
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=ENCRYPTED provider_writes=0' "$scratch/run.out"
+[[ $(wc -l <"$scratch/run.out") -eq 1 ]]
+[[ $(grep -c '^remote state pull$' "$scratch/tofu-calls") -eq 2 ]]
+age -d -i "$scratch/identity" "$scratch/result-accepted/configuration.json.age" >"$scratch/recovered-configuration.json"
+cmp "$scratch/desired.json" "$scratch/recovered-configuration.json"
+age -d -i "$scratch/identity" "$scratch/result-accepted/plan.json.age" >"$scratch/recovered-plan.json"
+jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-portal-journal \
+  -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/recovered-plan.json" >/dev/null
+jq -e --arg state "$(state_hash "$scratch/state.json")" --arg plan "$(state_hash "$scratch/recovered-plan.json")" \
+  --arg cfg "$(state_hash "$scratch/recovered-configuration.json")" \
+  --arg cfg_cipher "$(state_hash "$scratch/result-accepted/configuration.json.age")" \
+  --arg plan_cipher "$(state_hash "$scratch/result-accepted/plan.json.age")" '
+  .kind=="cloudflare-portal-journal-plan" and .retainedStateSha256==$state and .planPlaintextSha256==$plan
+  and .configurationPlaintextSha256==$cfg and .configurationCiphertextSha256==$cfg_cipher and .planCiphertextSha256==$plan_cipher
+  and .resourceCreates==2 and .resourceUpdates==0 and .resourceDeletes==0
+' "$scratch/result-accepted/manifest.json" >/dev/null
+
+for scenario in occupied unrelated-plan changed-state; do
+  if run_proposal "$scenario"; then
+    printf 'FAIL: planner exported an unsafe proposal: %s\n' "$scenario" >&2
+    exit 1
+  fi
+  [[ ! -e "$scratch/result-$scenario" ]]
+  case $scenario in
+    occupied) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"; [[ ! -s "$scratch/tofu-calls" ]] ;;
+    unrelated-plan) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out" ;;
+    changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=recheck' "$scratch/run.out" ;;
+  esac
+done
+printf '%s\n' 'PASS: a new journal yields encrypted evidence only from a read-only state session and an unchanged retained generation.'
