@@ -54,12 +54,14 @@ jobs:
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
 
       - name: Verify the plan and prepare encrypted review evidence
+        id: plan
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
           CLOUDFLARE_PORTAL_JOURNAL_BUCKET: ${{ secrets.CLOUDFLARE_PORTAL_JOURNAL_BUCKET }}
           OUTPUT_DIR: ${{ runner.temp }}/portal-journal-plan
+          DIAGNOSTIC_OUTPUT_DIR: ${{ runner.temp }}/portal-journal-state-conflict
         run: bash scripts/plan-portal-journal.sh "$GITHUB_WORKSPACE"
 
       - name: Retain the encrypted reviewed scope
@@ -72,6 +74,21 @@ jobs:
             ${{ runner.temp }}/portal-journal-plan/manifest.json
           if-no-files-found: error
           retention-days: 1
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+
+      - name: Retain a stable encrypted state conflict for independent diagnosis
+        if: ${{ failure() && steps.plan.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encrypted-portal-journal-state-conflict
+          path: |
+            ${{ runner.temp }}/portal-journal-state-conflict/manifest.json
+            ${{ runner.temp }}/portal-journal-state-conflict/state.json.age
+            ${{ runner.temp }}/portal-journal-state-conflict/configuration.json.age
+          if-no-files-found: warn
+          retention-days: 7
           compression-level: 0
           overwrite: false
           include-hidden-files: false

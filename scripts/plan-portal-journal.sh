@@ -35,6 +35,10 @@ bucket=${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}
 [[ -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} && ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
   $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
   -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
+if [[ -n ${DIAGNOSTIC_OUTPUT_DIR:-} ]]; then
+  [[ $DIAGNOSTIC_OUTPUT_DIR == /* && $DIAGNOSTIC_OUTPUT_DIR != "$OUTPUT_DIR" &&
+    ! -e $DIAGNOSTIC_OUTPUT_DIR && ! -L $DIAGNOSTIC_OUTPUT_DIR ]] || stop
+fi
 for tool in jq curl age tofu timeout shasum findmnt; do command -v "$tool" >/dev/null 2>&1 || stop; done
 [[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || stop
 scratch=$(mktemp -d /dev/shm/cloudflare-portal-journal.XXXXXXXX)
@@ -110,6 +114,23 @@ read_state() {
   native local "$scratch/remote" state pull >"$output" 2>"$scratch/state-pull.log" || stop
 }
 
+# Preserve only a consistent authenticated-encryption capture for independent
+# diagnosis. An unregistered state cannot generate a proposal or authorize apply.
+capture_state_conflict() {
+  local verdict=$1
+  if [[ -n ${DIAGNOSTIC_OUTPUT_DIR:-} ]]; then
+    read_state "$scratch/conflict-recheck.json"
+    stage='retained-capture-changed'
+    cmp -s "$scratch/state.json" "$scratch/conflict-recheck.json" || stop
+    stage='retained-capture'
+    TMPDIR="$scratch" bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$scratch/state.json" \
+      "$scratch/configuration.json" "$DIAGNOSTIC_OUTPUT_DIR" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null 2>&1 || stop
+  fi
+  stage=$verdict
+  stop
+}
+
 stage=source
 for file in "$root"/*.tf "$root/.terraform.lock.hcl"; do
   [[ -f $file && ! -L $file && $file != *_override.tf && $file != */override.tf ]] || stop
@@ -131,11 +152,9 @@ if ! portal_journal_state "$root" "$scratch/state.json"; then
     use_raw_state=true
   elif jq -e --slurpfile retained "$root/recovery/backend-source/manifest.json" \
     '.lineage==$retained[0].lineage and .serial==$retained[0].serial' "$scratch/state.json" >/dev/null 2>&1; then
-    stage='retained-content'
-    stop
+    capture_state_conflict retained-content
   else
-    stage='retained-generation'
-    stop
+    capture_state_conflict retained-generation
   fi
 fi
 cp -- "$scratch/state.json" "$scratch/work/terraform.tfstate"
