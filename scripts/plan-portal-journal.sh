@@ -121,9 +121,9 @@ capture_state_conflict() {
   if [[ -n ${DIAGNOSTIC_OUTPUT_DIR:-} ]]; then
     read_state "$scratch/conflict-recheck.json"
     stage='retained-capture-changed'
-    cmp -s "$scratch/state.json" "$scratch/conflict-recheck.json" || stop
+    cmp -s "$scratch/state-object.json" "$scratch/remote/terraform.tfstate" || stop
     stage='retained-capture'
-    TMPDIR="$scratch" bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$scratch/state.json" \
+    TMPDIR="$scratch" bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$scratch/state-object.json" \
       "$scratch/configuration.json" "$DIAGNOSTIC_OUTPUT_DIR" "$GITHUB_SHA" "$GITHUB_RUN_ID" \
       "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null 2>&1 || stop
   fi
@@ -141,15 +141,14 @@ stage=runtime-version
 native local "$scratch/work" version -json >"$scratch/version.json" 2>/dev/null || stop
 jq -e '.terraform_version=="1.12.6"' "$scratch/version.json" >/dev/null 2>&1 || stop
 read_state "$scratch/state.json"
+cp -- "$scratch/remote/terraform.tfstate" "$scratch/state-object.json"
 stage=retained-state
-use_raw_state=false
 if ! portal_journal_state "$root" "$scratch/state.json"; then
   # A snapshot written by the backend can have different bytes from the
   # equivalent OpenTofu CLI serialization. Require an exact registered digest
-  # in either representation and re-read that same representation later.
-  if portal_journal_state "$root" "$scratch/remote/terraform.tfstate"; then
-    cp -- "$scratch/remote/terraform.tfstate" "$scratch/state.json"
-    use_raw_state=true
+  # in either representation and re-read the authoritative object later.
+  if portal_journal_state "$root" "$scratch/state-object.json"; then
+    cp -- "$scratch/state-object.json" "$scratch/state.json"
   elif jq -e --slurpfile retained "$root/recovery/backend-source/manifest.json" \
     '.lineage==$retained[0].lineage and .serial==$retained[0].serial' "$scratch/state.json" >/dev/null 2>&1; then
     capture_state_conflict retained-content
@@ -171,8 +170,7 @@ jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==2' 
 
 read_state "$scratch/after.json"
 stage=state-changed
-if [[ $use_raw_state == true ]]; then cp -- "$scratch/remote/terraform.tfstate" "$scratch/after.json"; fi
-cmp -s "$scratch/state.json" "$scratch/after.json" || stop
+cmp -s "$scratch/state-object.json" "$scratch/remote/terraform.tfstate" || stop
 stage='bucket-recheck'
 require_bucket_absence || stop
 unset root_token account bucket

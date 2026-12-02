@@ -147,7 +147,7 @@ case "$method $url" in
       unavailable-state) printf '%s' '<Error>AccessDenied</Error>' >"$output"; printf 403 ;;
       duplicate-state) printf '%s' '{"serial":2,"serial":3}' >"$output"; printf 200 ;;
       new-generation) jq '.serial+=1' "$base/state.json" >"$output"; printf 200 ;;
-      other-content) jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"; printf 200 ;;
+      other-content|serializer-drift) jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"; printf 200 ;;
       unstable-conflict)
         if [[ $(wc -l <"$base/state-calls") -eq 1 ]]; then
           jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"
@@ -186,6 +186,8 @@ case "${dir##*/} $*" in
     [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
     if [[ $(cat "$base/scenario") == raw-custody ]]; then
       jq . "$dir/terraform.tfstate"
+    elif [[ $(cat "$base/scenario") == serializer-drift && $(grep -c '^remote state pull$' "$base/tofu-calls") -eq 2 ]]; then
+      jq -cS . "$dir/terraform.tfstate"
     else
       cat "$dir/terraform.tfstate"
     fi
@@ -259,7 +261,7 @@ fi
 jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
   "$scratch/result-raw-custody/manifest.json" >/dev/null
 
-for scenario in occupied unavailable-state duplicate-state new-generation other-content unstable-conflict unrelated-plan changed-state; do
+for scenario in occupied unavailable-state duplicate-state new-generation other-content serializer-drift unstable-conflict unrelated-plan changed-state; do
   if run_proposal "$scenario"; then
     printf 'FAIL: planner exported an unsafe proposal: %s\n' "$scenario" >&2
     exit 1
@@ -269,9 +271,9 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
     occupied) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"; [[ ! -s "$scratch/tofu-calls" ]] ;;
     unavailable-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-read' "$scratch/run.out" ;;
     duplicate-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-parse' "$scratch/run.out" ;;
-    new-generation|other-content)
+    new-generation|other-content|serializer-drift)
       verdict=retained-generation
-      if [[ $scenario == other-content ]]; then verdict=retained-content; fi
+      if [[ $scenario != new-generation ]]; then verdict=retained-content; fi
       grep -qx "CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=$verdict" "$scratch/run.out"
       [[ $(grep -c '^state GET$' "$scratch/state-calls") -eq 2 ]]
       [[ $(grep -c '^remote state pull$' "$scratch/tofu-calls") -eq 2 ]]
@@ -283,7 +285,7 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
       bash "$root/scripts/check-state-recovery-package.sh" "$scratch/root" "$conflict" --identity-file "$scratch/identity" >/dev/null
       age -d -i "$scratch/identity" "$conflict/state.json.age" >"$scratch/conflict-state.json"
       age -d -i "$scratch/identity" "$conflict/configuration.json.age" | cmp -s "$scratch/configuration.json" -
-      if [[ $scenario == other-content ]]; then
+      if [[ $scenario != new-generation ]]; then
         jq -e '.serial==2 and .outputs.changed.value=="fixture"' "$scratch/conflict-state.json" >/dev/null
       else
         jq -e '.serial==3 and .outputs=={}' "$scratch/conflict-state.json" >/dev/null
