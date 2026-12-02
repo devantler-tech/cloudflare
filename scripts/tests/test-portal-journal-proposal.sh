@@ -148,6 +148,14 @@ case "$method $url" in
       duplicate-state) printf '%s' '{"serial":2,"serial":3}' >"$output"; printf 200 ;;
       new-generation) jq '.serial+=1' "$base/state.json" >"$output"; printf 200 ;;
       other-content) jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"; printf 200 ;;
+      unstable-conflict)
+        if [[ $(wc -l <"$base/state-calls") -eq 1 ]]; then
+          jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"
+        else
+          jq '.outputs={changed:{value:"different"}}' "$base/state.json" >"$output"
+        fi
+        printf 200
+        ;;
       changed-state)
         if [[ $(wc -l <"$base/state-calls") -eq 2 ]]; then
           jq '.serial+=1' "$base/state.json" >"$output"
@@ -218,7 +226,8 @@ run_proposal() {
     CLOUDFLARE_API_TOKEN=synthetic-cloudflare-plan-token \
     CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$scratch/configuration.json")" \
     CLOUDFLARE_PORTAL_JOURNAL_BUCKET=fixture-portal-journal \
-    OUTPUT_DIR="$scratch/result-$scenario" bash "$planner" "$scratch/root" >"$scratch/run.out" 2>&1
+    OUTPUT_DIR="$scratch/result-$scenario" DIAGNOSTIC_OUTPUT_DIR="$scratch/conflict-$scenario" \
+    bash "$planner" "$scratch/root" >"$scratch/run.out" 2>&1
 }
 
 if ! run_proposal accepted; then
@@ -250,7 +259,7 @@ fi
 jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
   "$scratch/result-raw-custody/manifest.json" >/dev/null
 
-for scenario in occupied unavailable-state duplicate-state new-generation other-content unrelated-plan changed-state; do
+for scenario in occupied unavailable-state duplicate-state new-generation other-content unstable-conflict unrelated-plan changed-state; do
   if run_proposal "$scenario"; then
     printf 'FAIL: planner exported an unsafe proposal: %s\n' "$scenario" >&2
     exit 1
@@ -260,10 +269,30 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
     occupied) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"; [[ ! -s "$scratch/tofu-calls" ]] ;;
     unavailable-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-read' "$scratch/run.out" ;;
     duplicate-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-parse' "$scratch/run.out" ;;
-    new-generation) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-generation' "$scratch/run.out" ;;
-    other-content) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-content' "$scratch/run.out" ;;
+    new-generation|other-content)
+      verdict=retained-generation
+      if [[ $scenario == other-content ]]; then verdict=retained-content; fi
+      grep -qx "CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=$verdict" "$scratch/run.out"
+      [[ $(grep -c '^state GET$' "$scratch/state-calls") -eq 2 ]]
+      [[ $(grep -c '^remote state pull$' "$scratch/tofu-calls") -eq 2 ]]
+      if grep -q '^work plan ' "$scratch/tofu-calls"; then
+        printf 'FAIL: an unverified snapshot reached the resource planner\n' >&2
+        exit 1
+      fi
+      conflict="$scratch/conflict-$scenario"
+      bash "$root/scripts/check-state-recovery-package.sh" "$scratch/root" "$conflict" --identity-file "$scratch/identity" >/dev/null
+      age -d -i "$scratch/identity" "$conflict/state.json.age" >"$scratch/conflict-state.json"
+      age -d -i "$scratch/identity" "$conflict/configuration.json.age" | cmp -s "$scratch/configuration.json" -
+      if [[ $scenario == other-content ]]; then
+        jq -e '.serial==2 and .outputs.changed.value=="fixture"' "$scratch/conflict-state.json" >/dev/null
+      else
+        jq -e '.serial==3 and .outputs=={}' "$scratch/conflict-state.json" >/dev/null
+      fi
+      ;;
+    unstable-conflict) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-capture-changed' "$scratch/run.out"; [[ ! -e "$scratch/conflict-$scenario" ]] ;;
     unrelated-plan) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out" ;;
     changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-changed' "$scratch/run.out" ;;
   esac
 done
+[[ ! -e "$scratch/conflict-accepted" && ! -e "$scratch/conflict-raw-custody" ]]
 printf '%s\n' 'PASS: a new journal yields encrypted evidence only from a read-only state session and an unchanged retained generation.'
