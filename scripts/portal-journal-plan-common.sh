@@ -27,3 +27,18 @@ portal_journal_state() {
   [[ $actual =~ ^[a-f0-9]{64}$ && $actual == "$expected" ]] || return 1
   state_unique_json "$file"
 }
+
+# Read the single authoritative object. The validated credential reaches
+# curl through stdin, and neither provider nor state output is printed.
+portal_journal_get_state_object() {
+  local account=$1 session=$2 output=$3 status
+  [[ $account =~ ^[a-f0-9]{32}$ && ! -L $output ]] && backend_session "$session" || return 1
+  status=$(jq -er '
+    "user = \"\(.result.accessKeyId):\(.result.secretAccessKey)\"\nheader = \"x-amz-security-token: \(.result.sessionToken)\""
+  ' "$session" |
+    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
+      --connect-timeout 10 --max-time 30 --max-filesize 16777216 --silent \
+      --aws-sigv4 'aws:amz:auto:s3' --request GET --output "$output" --write-out '%{http_code}' \
+      --url "https://$account.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate" 2>/dev/null) || return 1
+  [[ $status == 200 && -s $output && $(wc -c <"$output") -le 16777216 ]]
+}
