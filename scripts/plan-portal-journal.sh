@@ -76,7 +76,8 @@ stage=session
 state_unique_json "$scratch/parent.json" || stop
 parent=$(jq -er 'select(.success==true and (.errors==null or .errors==[]) and .result.status=="active")
   | .result.id | strings | select(test("^[a-f0-9]{32}$"))' "$scratch/parent.json" 2>/dev/null) || stop
-jq -n --arg parent "$parent" '{parentAccessKeyId:$parent,bucket:"cloudflare-bootstrap-state",permission:"object-read-only",ttlSeconds:900,prefixes:["cloudflare/"]}' >"$scratch/session-request.json"
+state_key=cloudflare/production.tfstate
+jq -n --arg parent "$parent" --arg key "$state_key" '{parentAccessKeyId:$parent,bucket:"cloudflare-bootstrap-state",permission:"object-read-only",ttlSeconds:900,objects:[$key]}' >"$scratch/session-request.json"
 unset parent
 [[ $(request POST r2/temp-access-credentials "$scratch/session.json" --header 'Content-Type: application/json' --data-binary "@$scratch/session-request.json") == 200 ]] || stop
 backend_session "$scratch/session.json" || stop
@@ -87,17 +88,27 @@ native() (
   shift 2
   while IFS= read -r name; do [[ $name == PATH ]] || unset "$name"; done < <(compgen -e)
   export HOME="$scratch/home" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1 AWS_EC2_METADATA_DISABLED=true
-  case $mode in
-    state)
-      AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$scratch/session.json")
-      AWS_SECRET_ACCESS_KEY=$(jq -er .result.secretAccessKey "$scratch/session.json")
-      AWS_SESSION_TOKEN=$(jq -er .result.sessionToken "$scratch/session.json")
-      export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
-      ;;
-    provider) export CLOUDFLARE_API_TOKEN="$root_token" ;;
-  esac
+  if [[ $mode == provider ]]; then export CLOUDFLARE_API_TOKEN="$root_token"; fi
   timeout --kill-after=10s 240 tofu -chdir="$dir" "$@"
 )
+
+# Read just the state object. Backend discovery needs bucket listing, while
+# OpenTofu can normalize an isolated local copy without any cloud credentials.
+read_state() {
+  local output=$1 raw="$scratch/remote/terraform.tfstate" status
+  stage=state-read
+  status=$(jq -er '
+    "user = \"\(.result.accessKeyId):\(.result.secretAccessKey)\"\nheader = \"x-amz-security-token: \(.result.sessionToken)\""
+  ' "$scratch/session.json" |
+    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
+      --connect-timeout 10 --max-time 30 --max-filesize 16777216 --silent \
+      --aws-sigv4 'aws:amz:auto:s3' --request GET --output "$raw" --write-out '%{http_code}' \
+      --url "https://$account.r2.cloudflarestorage.com/cloudflare-bootstrap-state/$state_key" 2>/dev/null) || stop
+  [[ $status == 200 && -s $raw && $(wc -c <"$raw") -le 16777216 ]] || stop
+  stage=state-parse
+  state_unique_json "$raw" || stop
+  native local "$scratch/remote" state pull >"$output" 2>"$scratch/state-pull.log" || stop
+}
 
 stage=source
 for file in "$root"/*.tf "$root/.terraform.lock.hcl"; do
@@ -105,27 +116,11 @@ for file in "$root"/*.tf "$root/.terraform.lock.hcl"; do
   cp -- "$file" "$scratch/work/"
 done
 printf 'terraform {\n  backend "local" {}\n}\n' >"$scratch/work/backend_override.tf"
-printf 'terraform {\n  required_version = "= 1.12.6"\n  backend "s3" {}\n}\n' >"$scratch/remote/main.tf"
-cat >"$scratch/backend.hcl" <<HCL
-bucket = "cloudflare-bootstrap-state"
-key = "cloudflare/production.tfstate"
-workspace_key_prefix = "cloudflare/workspaces"
-region = "auto"
-endpoints = { s3 = "https://$account.r2.cloudflarestorage.com" }
-use_path_style = true
-skip_credentials_validation = true
-skip_region_validation = true
-skip_requesting_account_id = true
-skip_metadata_api_check = true
-skip_s3_checksum = true
-use_lockfile = false
-HCL
 stage=runtime-version
 native local "$scratch/work" version -json >"$scratch/version.json" 2>/dev/null || stop
 jq -e '.terraform_version=="1.12.6"' "$scratch/version.json" >/dev/null 2>&1 || stop
+read_state "$scratch/state.json"
 stage=retained-state
-native state "$scratch/remote" init -input=false -no-color -backend-config="$scratch/backend.hcl" >"$scratch/remote-init.log" 2>&1 || stop
-native state "$scratch/remote" state pull >"$scratch/state.json" 2>"$scratch/state-pull.log" || stop
 portal_journal_state "$root" "$scratch/state.json" || stop
 cp -- "$scratch/state.json" "$scratch/work/terraform.tfstate"
 
@@ -139,10 +134,10 @@ state_unique_json "$scratch/plan.json" || stop
 jq -se --arg account "$account" --arg bucket "$bucket" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/plan.json" >/dev/null 2>&1 || stop
 jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==2' "$scratch/plan.json" >/dev/null 2>&1 || stop
 
-stage=recheck
-native state "$scratch/remote" state pull >"$scratch/after.json" 2>"$scratch/after-pull.log" || stop
-portal_journal_state "$root" "$scratch/after.json" || stop
+read_state "$scratch/after.json"
+stage=state-changed
 cmp -s "$scratch/state.json" "$scratch/after.json" || stop
+stage='bucket-recheck'
 require_bucket_absence || stop
 unset root_token account bucket
 
