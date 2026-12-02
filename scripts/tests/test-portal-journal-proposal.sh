@@ -210,8 +210,12 @@ cmp "$scratch/desired.json" "$scratch/recovered-configuration.json"
 age -d -i "$scratch/identity" "$scratch/result-accepted/plan.json.age" >"$scratch/recovered-plan.json"
 jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-portal-journal \
   -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/recovered-plan.json" >/dev/null
-jq -e --arg state "$(state_hash "$scratch/state.json")" --arg plan "$(state_hash "$scratch/recovered-plan.json")" '
+jq -e --arg state "$(state_hash "$scratch/state.json")" --arg plan "$(state_hash "$scratch/recovered-plan.json")" \
+  --arg cfg "$(state_hash "$scratch/recovered-configuration.json")" \
+  --arg cfg_cipher "$(state_hash "$scratch/result-accepted/configuration.json.age")" \
+  --arg plan_cipher "$(state_hash "$scratch/result-accepted/plan.json.age")" '
   .kind=="cloudflare-portal-journal-plan" and .retainedStateSha256==$state and .planPlaintextSha256==$plan
+  and .configurationPlaintextSha256==$cfg and .configurationCiphertextSha256==$cfg_cipher and .planCiphertextSha256==$plan_cipher
   and .resourceCreates==2 and .resourceUpdates==0 and .resourceDeletes==0
 ' "$scratch/result-accepted/manifest.json" >/dev/null
 
