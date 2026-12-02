@@ -99,16 +99,9 @@ native() (
 # Read just the state object. Backend discovery needs bucket listing, while
 # OpenTofu can normalize an isolated local copy without any cloud credentials.
 read_state() {
-  local output=$1 raw="$scratch/remote/terraform.tfstate" status
+  local output=$1 raw="$scratch/remote/terraform.tfstate"
   stage=state-read
-  status=$(jq -er '
-    "user = \"\(.result.accessKeyId):\(.result.secretAccessKey)\"\nheader = \"x-amz-security-token: \(.result.sessionToken)\""
-  ' "$scratch/session.json" |
-    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
-      --connect-timeout 10 --max-time 30 --max-filesize 16777216 --silent \
-      --aws-sigv4 'aws:amz:auto:s3' --request GET --output "$raw" --write-out '%{http_code}' \
-      --url "https://$account.r2.cloudflarestorage.com/cloudflare-bootstrap-state/$state_key" 2>/dev/null) || stop
-  [[ $status == 200 && -s $raw && $(wc -c <"$raw") -le 16777216 ]] || stop
+  portal_journal_get_state_object "$account" "$scratch/session.json" "$raw" || stop
   stage=state-parse
   state_unique_json "$raw" || stop
   native local "$scratch/remote" state pull >"$output" 2>"$scratch/state-pull.log" || stop

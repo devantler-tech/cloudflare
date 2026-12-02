@@ -1,0 +1,50 @@
+name: Check portal journal recovery custody
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type CHECK_PORTAL_JOURNAL_CUSTODY to checkpoint the retained recovery package
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-bootstrap-migration
+  cancel-in-progress: false
+
+jobs:
+  custody:
+    name: Checkpoint encrypted recovery custody from signed main
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the confirmed immutable source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Check the retained ciphertext and prepare the checkpoint
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          GH_TOKEN: ${{ github.token }}
+          OUTPUT_DIR: ${{ runner.temp }}/portal-journal-custody
+        run: bash scripts/check-portal-journal-custody.sh "$GITHUB_WORKSPACE"
+
+      - name: Retain the immutable custody checkpoint
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encrypted-portal-journal-custody
+          path: |
+            ${{ runner.temp }}/portal-journal-custody/receipt.json
+            ${{ runner.temp }}/portal-journal-custody/recovery/manifest.json
+            ${{ runner.temp }}/portal-journal-custody/recovery/state.json.age
+            ${{ runner.temp }}/portal-journal-custody/recovery/configuration.json.age
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false

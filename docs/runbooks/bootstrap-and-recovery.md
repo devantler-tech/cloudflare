@@ -482,6 +482,11 @@ with the live zone and retain the one that matches.
 
 ## Provision the portal account-removal journal
 
+Run **Check portal journal recovery custody** with `CHECK_PORTAL_JOURNAL_CUSTODY`
+at the signed main revision that will execute the apply. This checkpoints the
+repository's encrypted recovery package and requires no provider credentials.
+It does not replace independent authentication of a new recovery package.
+
 Run **Portal journal plan** with `PLAN_PORTAL_JOURNAL` at the signed main
 revision that will execute the apply. A successful first attempt must produce
 `encrypted-portal-journal-plan` with exactly two creates and zero updates and
@@ -489,7 +494,8 @@ deletes. Record the SHA-256 of that artifact's `manifest.json` after download.
 Keep the privately configured bucket name out of operational output.
 
 Dispatch **Provision the protected portal journal** from the same signed main
-revision with the plan run ID, manifest SHA-256 and `APPLY_PORTAL_JOURNAL`.
+revision with the custody run ID, plan run ID, manifest SHA-256 and
+`APPLY_PORTAL_JOURNAL`.
 The workflow independently checks the retained state, regenerates the scoped
 plan and applies the saved native plan under the remote state lock. The fresh
 runner pulls the resulting state, checks the EU bucket, 30-day lock and lack of

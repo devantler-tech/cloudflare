@@ -37,7 +37,7 @@ bucket=${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}
 for tool in jq curl age tofu timeout shasum findmnt gh; do command -v "$tool" >/dev/null 2>&1 || stop; done
 [[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || stop
 scratch=$(mktemp -d /dev/shm/cloudflare-portal-journal-apply.XXXXXXXX)
-mkdir "$scratch/home" "$scratch/work" "$scratch/proposal" "$scratch/gh"
+mkdir "$scratch/home" "$scratch/work" "$scratch/proposal" "$scratch/custody" "$scratch/gh" "$scratch/local-state"
 printf '%s' "$CLOUDFLARE_BOOTSTRAP_CONFIGURATION" | backend_configuration_input >"$scratch/original.json" || stop
 unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION CLOUDFLARE_PORTAL_JOURNAL_BUCKET
 desired="$scratch/work/production.auto.tfvars.json"
@@ -46,9 +46,18 @@ account=$(jq -er .account_id "$scratch/original.json")
 retained="$root/recovery/backend-source/manifest.json"
 retained_sha=$(jq -er .statePlaintextSha256 "$retained")
 
-stage=plan-receipt
+stage=custody
 unset GH_HOST GH_ENTERPRISE_HOST GH_ENTERPRISE_TOKEN GH_DEBUG GH_FORCE_TTY
 export GH_CONFIG_DIR="$scratch/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_PAGER=cat
+[[ ${CUSTODY_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ && $CUSTODY_RUN_ID != "$PLAN_RUN_ID" ]] || stop
+gh api "repos/devantler-tech/cloudflare/actions/runs/$CUSTODY_RUN_ID" >"$scratch/custody-run.json" 2>/dev/null || stop
+portal_journal_workflow_run "$scratch/custody-run.json" "$GITHUB_SHA" "$CUSTODY_RUN_ID" "$GITHUB_RUN_ID" \
+  .github/workflows/portal-journal-custody.yaml || stop
+gh run download "$CUSTODY_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
+  --dir "$scratch/custody" >/dev/null 2>&1 || stop
+portal_journal_custody_receipt "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
+
+stage=plan-receipt
 gh api "repos/devantler-tech/cloudflare/actions/runs/$PLAN_RUN_ID" >"$scratch/plan-run.json" 2>/dev/null || stop
 portal_journal_plan_run "$scratch/plan-run.json" "$GITHUB_SHA" "$PLAN_RUN_ID" "$GITHUB_RUN_ID" || stop
 gh run download "$PLAN_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-plan \
@@ -89,14 +98,34 @@ native() (
   shift
   while IFS= read -r name; do [[ $name == PATH ]] || unset "$name"; done < <(compgen -e)
   export HOME="$scratch/home" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1 AWS_EC2_METADATA_DISABLED=true
-  AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$scratch/session.json")
-  AWS_SECRET_ACCESS_KEY=$(jq -er .result.secretAccessKey "$scratch/session.json")
-  AWS_SESSION_TOKEN=$(jq -er .result.sessionToken "$scratch/session.json")
-  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  if [[ $mode != local ]]; then
+    AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$scratch/session.json")
+    AWS_SECRET_ACCESS_KEY=$(jq -er .result.secretAccessKey "$scratch/session.json")
+    AWS_SESSION_TOKEN=$(jq -er .result.sessionToken "$scratch/session.json")
+    export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  fi
   if [[ $mode == provider ]]; then export CLOUDFLARE_API_TOKEN="$root_token"; fi
   "$@"
 )
 tf() { native "$1" timeout --kill-after=10s 240 tofu -chdir="$scratch/work" "${@:2}"; }
+canonical_state() {
+  local file=$1
+  [[ -s $file && $(wc -c <"$file") -le 16777216 ]] && state_unique_json "$file" &&
+    jq -ceS . "$file" 2>/dev/null
+}
+require_same_state() {
+  local raw=$1 normalized=$2
+  cp -- "$raw" "$scratch/local-state/terraform.tfstate" || return 1
+  native local timeout --kill-after=10s 30 tofu -chdir="$scratch/local-state" state pull >"$scratch/raw-decoded.json" 2>/dev/null || return 1
+  canonical_state "$scratch/raw-decoded.json" >"$scratch/raw-canonical.json" || return 1
+  cmp -s "$normalized" "$scratch/raw-canonical.json"
+}
+require_backend_matches_object() {
+  local object=$1
+  tf state state pull >"$scratch/native-current.json" 2>/dev/null || return 1
+  canonical_state "$scratch/native-current.json" >"$scratch/native-current-canonical.json" || return 1
+  require_same_state "$object" "$scratch/native-current-canonical.json"
+}
 capture() {
   TMPDIR="$scratch" bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$1" "$2" "$OUTPUT_DIR/$3" \
     "$GITHUB_SHA" "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null 2>&1
@@ -132,11 +161,12 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   unset GH_TOKEN GITHUB_TOKEN
   stage=recovered-state
   [[ ${EXPECTED_STATE_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || stop
-  tf state state pull >"$scratch/recovered.json" 2>/dev/null || stop
+  portal_journal_get_state_object "$account" "$scratch/session.json" "$scratch/recovered.json" || stop
   recovered_sha=$(state_hash "$scratch/recovered.json") || stop
   [[ $recovered_sha == "$EXPECTED_STATE_SHA256" ]] || stop
   state_unique_json "$scratch/recovered.json" || stop
   jq -e --slurpfile retained "$retained" '.lineage==$retained[0].lineage and .serial>$retained[0].serial' "$scratch/recovered.json" >/dev/null 2>&1 || stop
+  require_backend_matches_object "$scratch/recovered.json" || stop
   capture "$scratch/recovered.json" "$desired" recovered || stop
   stage=live-protection
   [[ $(bucket_request '' "$scratch/bucket.json") == 200 &&
@@ -150,7 +180,18 @@ fi
 
 stage='retained-state'
 tf state state pull >"$scratch/before.json" 2>/dev/null || stop
-portal_journal_state "$root" "$scratch/before.json" || stop
+canonical_state "$scratch/before.json" >"$scratch/before-canonical.json" || stop
+checkpoint="$scratch/before.json"
+use_raw_state=false
+if ! portal_journal_state "$root" "$checkpoint"; then
+  # Authenticate the raw byte representation accepted by the planner. Its
+  # isolated OpenTofu read must agree with the live backend used by apply.
+  checkpoint="$scratch/before-raw.json"
+  portal_journal_get_state_object "$account" "$scratch/session.json" "$checkpoint" || stop
+  portal_journal_state "$root" "$checkpoint" || stop
+  require_same_state "$checkpoint" "$scratch/before-canonical.json" || stop
+  use_raw_state=true
+fi
 stage='bucket-absence'
 [[ $(bucket_request '' "$scratch/bucket.json") == 404 ]] || stop
 state_unique_json "$scratch/bucket.json" || stop
@@ -165,8 +206,8 @@ state_unique_json "$scratch/native-plan.json" || stop
 jq -se --arg account "$account" --arg bucket "$bucket" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
 jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==2' "$scratch/native-plan.json" >/dev/null 2>&1 || stop
 stage=before-capture
-capture "$scratch/before.json" "$scratch/original.json" before || stop
-stage=session-refresh
+capture "$checkpoint" "$scratch/original.json" before || stop
+stage='session-refresh'
 new_session || stop
 stage='source-current'
 main=$(gh api repos/devantler-tech/cloudflare/commits/main --jq 'select(.commit.verification.verified==true)|.sha' 2>/dev/null) || stop
@@ -174,7 +215,12 @@ main=$(gh api repos/devantler-tech/cloudflare/commits/main --jq 'select(.commit.
 unset GH_TOKEN GITHUB_TOKEN
 stage=state-current
 tf state state pull >"$scratch/current.json" 2>/dev/null || stop
-cmp -s "$scratch/before.json" "$scratch/current.json" || stop
+canonical_state "$scratch/current.json" >"$scratch/current-canonical.json" || stop
+cmp -s "$scratch/before-canonical.json" "$scratch/current-canonical.json" || stop
+if [[ $use_raw_state == true ]]; then
+  portal_journal_get_state_object "$account" "$scratch/session.json" "$scratch/current-raw.json" || stop
+  cmp -s "$checkpoint" "$scratch/current-raw.json" || stop
+fi
 
 stage=apply
 apply_rc=0
@@ -186,8 +232,10 @@ capture_failed=false
 if [[ -f $scratch/work/errored.tfstate ]]; then
   capture "$scratch/work/errored.tfstate" "$desired" unsaved || capture_failed=true
 fi
-tf state state pull >"$scratch/after.json" 2>/dev/null || stop
+portal_journal_get_state_object "$account" "$scratch/session.json" "$scratch/after.json" || stop
 capture "$scratch/after.json" "$desired" after || stop
 [[ $capture_failed == false ]] || stop
 stage=apply
 [[ $apply_rc == 0 && ! -e $scratch/work/errored.tfstate ]] || stop
+stage='result-state'
+require_backend_matches_object "$scratch/after.json" || stop
