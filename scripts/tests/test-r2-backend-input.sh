@@ -13,6 +13,39 @@ printf '%s\n' '{"version":4,"terraform_version":"1.12.6","serial":1,"lineage":"1
 printf '%s\n' '{"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","zone_name":"example.invalid","dns_records":{},"r2_buckets":{"cloudflare-bootstrap-state":{}},"r2_lifecycle_rules":{},"account_tokens":{}}' > "$scratch/configuration.json"
 bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/root" "$scratch/state.json" "$scratch/configuration.json" "$scratch/root/recovery/backend-source" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 123456789 2026-11-02T12:00:00Z >/dev/null
 backend_configuration "$scratch/root" "$scratch/configuration.json"
+backend_live_configuration "$scratch/root" "$scratch/configuration.json"
+
+# A future retained journal may coexist with the state bucket. The old
+# bootstrap input boundary stays restricted to its original bucket.
+for scenario in journal third-bucket expiring-journal foreign-journal; do
+  mkdir -p "$scratch/$scenario/.github" "$scratch/$scenario/recovery"
+  ln -s "$root/scripts" "$scratch/$scenario/scripts"
+  cp "$scratch/root/.github/dns-recovery-recipient.txt" "$scratch/$scenario/.github/"
+  jq --arg scenario "$scenario" '
+    .r2_buckets["fixture-portal-journal"]={jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true}
+    | if $scenario=="third-bucket" then .r2_buckets["fixture-unrelated"]={}
+      elif $scenario=="expiring-journal" then .r2_lifecycle_rules["fixture-portal-journal"]=[{enabled:true,delete_objects_after_days:31}]
+      elif $scenario=="foreign-journal" then .r2_buckets["fixture-portal-journal"].jurisdiction="default"
+      else . end
+  ' "$scratch/configuration.json" >"$scratch/$scenario.json"
+  bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/$scenario" "$scratch/state.json" "$scratch/$scenario.json" \
+    "$scratch/$scenario/recovery/backend-source" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 123456789 2026-11-02T12:00:00Z >/dev/null
+  if [[ $scenario == journal ]]; then
+    backend_live_configuration "$scratch/$scenario" "$scratch/$scenario.json"
+    if backend_configuration "$scratch/$scenario" "$scratch/$scenario.json"; then
+      printf '%s\n' 'FAIL: the frozen bootstrap admitted a new bucket' >&2
+      exit 1
+    fi
+  elif backend_live_configuration "$scratch/$scenario" "$scratch/$scenario.json"; then
+    printf 'FAIL: the live backend admitted %s\n' "$scenario" >&2
+    exit 1
+  fi
+done
+jq '.account_tokens.fictional={}' "$scratch/journal.json" >"$scratch/tampered-journal.json"
+if backend_live_configuration "$scratch/journal" "$scratch/tampered-journal.json"; then
+  printf '%s\n' 'FAIL: live configuration bypassed the authenticated digest' >&2
+  exit 1
+fi
 # The migration boundary must authenticate exact captured bytes before creating
 # an output. This test fails if altered or noncanonical input can reach a backend.
 jq -Rsj '@base64' "$scratch/state.json" > "$scratch/state.base64"

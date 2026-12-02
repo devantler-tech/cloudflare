@@ -260,6 +260,8 @@ done
 { printf '%s\n' "$noop_import"; change cloudflare_dns_record.mail_mx_02 cloudflare_zone '["delete"]' "$mx02" null null; } | reject "listed address of a resource that is not a DNS record"
 { printf '%s\n' "$noop_import"; change cloudflare_zone.primary cloudflare_zone '["delete"]' '{"name":"devantler.tech"}' null null; } | reject "zone delete"
 { printf '%s\n' "$noop_import"; change 'cloudflare_r2_bucket.buckets["state"]' cloudflare_r2_bucket '["delete"]' '{"name":"state"}' null null; } | reject "bucket delete"
+{ printf '%s\n' "$noop_import"; change 'cloudflare_r2_bucket.buckets["fixture-portal-journal"]' cloudflare_r2_bucket '["create"]' null '{"name":"fixture-portal-journal","jurisdiction":"eu"}' null; } | reject "portal journal creation"
+{ printf '%s\n' "$noop_import"; change 'cloudflare_r2_bucket_lock.retention["fixture-portal-journal"]' cloudflare_r2_bucket_lock '["update"]' '{"rules":[]}' '{"rules":[{"enabled":true}]}' null; } | reject "portal journal lock update"
 { printf '%s\n' "$noop_import"; change cloudflare_zone_setting.nel cloudflare_zone_setting '["delete"]' '{"setting_id":"nel","value":"on"}' null null; } | reject "zone setting delete"
 # A listed record that external-dns owns is never deleted here; one it does not own is.
 printf '%s\n' '{"retire":[{"address":"cloudflare_dns_record.www","name":"www.devantler.tech","type":"CNAME","content":"pages.example.test"},
