@@ -146,6 +146,8 @@ case "$method $url" in
     case $(cat "$base/scenario") in
       unavailable-state) printf '%s' '<Error>AccessDenied</Error>' >"$output"; printf 403 ;;
       duplicate-state) printf '%s' '{"serial":2,"serial":3}' >"$output"; printf 200 ;;
+      new-generation) jq '.serial+=1' "$base/state.json" >"$output"; printf 200 ;;
+      other-content) jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"; printf 200 ;;
       changed-state)
         if [[ $(wc -l <"$base/state-calls") -eq 2 ]]; then
           jq '.serial+=1' "$base/state.json" >"$output"
@@ -174,7 +176,11 @@ case "${dir##*/} $*" in
     ;;
   'remote state pull')
     [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
-    cat "$dir/terraform.tfstate"
+    if [[ $(cat "$base/scenario") == raw-custody ]]; then
+      jq . "$dir/terraform.tfstate"
+    else
+      cat "$dir/terraform.tfstate"
+    fi
     ;;
   'work init -input=false -lockfile=readonly -no-color')
     [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
@@ -237,7 +243,14 @@ jq -e --arg state "$(state_hash "$scratch/state.json")" --arg plan "$(state_hash
   and .resourceCreates==2 and .resourceUpdates==0 and .resourceDeletes==0
 ' "$scratch/result-accepted/manifest.json" >/dev/null
 
-for scenario in occupied unavailable-state duplicate-state unrelated-plan changed-state; do
+if ! run_proposal raw-custody; then
+  cat "$scratch/run.out" >&2
+  exit 1
+fi
+jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
+  "$scratch/result-raw-custody/manifest.json" >/dev/null
+
+for scenario in occupied unavailable-state duplicate-state new-generation other-content unrelated-plan changed-state; do
   if run_proposal "$scenario"; then
     printf 'FAIL: planner exported an unsafe proposal: %s\n' "$scenario" >&2
     exit 1
@@ -247,6 +260,8 @@ for scenario in occupied unavailable-state duplicate-state unrelated-plan change
     occupied) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"; [[ ! -s "$scratch/tofu-calls" ]] ;;
     unavailable-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-read' "$scratch/run.out" ;;
     duplicate-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-parse' "$scratch/run.out" ;;
+    new-generation) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-generation' "$scratch/run.out" ;;
+    other-content) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-content' "$scratch/run.out" ;;
     unrelated-plan) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out" ;;
     changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-changed' "$scratch/run.out" ;;
   esac
