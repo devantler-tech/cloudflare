@@ -121,7 +121,23 @@ native local "$scratch/work" version -json >"$scratch/version.json" 2>/dev/null 
 jq -e '.terraform_version=="1.12.6"' "$scratch/version.json" >/dev/null 2>&1 || stop
 read_state "$scratch/state.json"
 stage=retained-state
-portal_journal_state "$root" "$scratch/state.json" || stop
+use_raw_state=false
+if ! portal_journal_state "$root" "$scratch/state.json"; then
+  # A snapshot written by the backend can have different bytes from the
+  # equivalent OpenTofu CLI serialization. Require an exact registered digest
+  # in either representation and re-read that same representation later.
+  if portal_journal_state "$root" "$scratch/remote/terraform.tfstate"; then
+    cp -- "$scratch/remote/terraform.tfstate" "$scratch/state.json"
+    use_raw_state=true
+  elif jq -e --slurpfile retained "$root/recovery/backend-source/manifest.json" \
+    '.lineage==$retained[0].lineage and .serial==$retained[0].serial' "$scratch/state.json" >/dev/null 2>&1; then
+    stage='retained-content'
+    stop
+  else
+    stage='retained-generation'
+    stop
+  fi
+fi
 cp -- "$scratch/state.json" "$scratch/work/terraform.tfstate"
 
 stage=plan
@@ -136,6 +152,7 @@ jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==2' 
 
 read_state "$scratch/after.json"
 stage=state-changed
+if [[ $use_raw_state == true ]]; then cp -- "$scratch/remote/terraform.tfstate" "$scratch/after.json"; fi
 cmp -s "$scratch/state.json" "$scratch/after.json" || stop
 stage='bucket-recheck'
 require_bucket_absence || stop
