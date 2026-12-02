@@ -31,6 +31,12 @@ the supported backup window. Recovery controls determine when account records
 can be cleaned up. The journal accepts rules for abandoned uploads and rejects
 automatic object expiration.
 
+The portal journal plan check reads one full saved plan and binds it to the
+reviewed account and bucket. It permits creation of that bucket and its lock,
+and accepts an unchanged plan after provisioning. Run the check against private
+plan JSON with `jq -se --arg account "$account_id" --arg bucket "$bucket_name" -f scripts/check-portal-journal-plan.jq "$plan_file"`.
+The protected workflow owns plan generation, state custody and apply.
+
 ## Check the configuration locally
 
 This is the first thing to run, and it needs no credentials, no Cloudflare
