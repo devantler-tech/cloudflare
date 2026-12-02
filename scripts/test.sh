@@ -8,6 +8,8 @@ shellcheck scripts/*.sh scripts/tests/*.sh
 scripts/tests/test-no-destructive-plan.sh
 bash scripts/tests/test-portal-journal-plan.sh
 bash scripts/tests/test-portal-journal-proposal.sh
+bash scripts/tests/test-portal-journal-plan-receipt.sh
+bash scripts/tests/test-portal-journal-apply.sh
 bash scripts/tests/test-cloudflare-connection.sh
 bash scripts/tests/test-dns-snapshot.sh
 bash scripts/tests/test-bootstrap-inventory.sh

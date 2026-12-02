@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Provision only the separately reviewed EU account-removal journal.
+set +x
+set -euo pipefail
+umask 077
+stage=dispatch scratch=''
+stop() { exit 2; }
+finish() {
+  local rc=$?
+  if [[ -n $scratch ]]; then rm -rf -- "$scratch"; fi
+  if ((rc != 0)); then
+    printf 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=UNVERIFIED stage=%s\n' "$stage" >&2
+    exit 2
+  fi
+  printf 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=%s\n' "$JOURNAL_PHASE"
+}
+trap finish EXIT
+trap 'exit 2' INT TERM
+[[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
+  ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
+  ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_ACTOR:-} == devantler && ${GITHUB_RUN_ATTEMPT:-} == 1 &&
+  ${RUNNER_ENVIRONMENT:-} == github-hosted && ${CONFIRMATION:-} == APPLY_PORTAL_JOURNAL &&
+  ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/portal-journal-apply.yaml@refs/heads/main &&
+  ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ &&
+  (${JOURNAL_PHASE:-} == apply || ${JOURNAL_PHASE:-} == recover) ]] || stop
+root=$1
+# shellcheck source=scripts/portal-journal-apply-common.sh
+source "$root/scripts/portal-journal-apply-common.sh"
+
+stage=configuration
+bucket=${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}
+[[ ${PLAN_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ && ${PLAN_RECEIPT_SHA256:-} =~ ^[a-f0-9]{64}$ &&
+  -n ${GH_TOKEN:-} && -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} &&
+  ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
+  $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
+  -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
+for tool in jq curl age tofu timeout shasum findmnt gh; do command -v "$tool" >/dev/null 2>&1 || stop; done
+[[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || stop
+scratch=$(mktemp -d /dev/shm/cloudflare-portal-journal-apply.XXXXXXXX)
+mkdir "$scratch/home" "$scratch/work" "$scratch/proposal" "$scratch/gh"
+printf '%s' "$CLOUDFLARE_BOOTSTRAP_CONFIGURATION" | backend_configuration_input >"$scratch/original.json" || stop
+unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION CLOUDFLARE_PORTAL_JOURNAL_BUCKET
+desired="$scratch/work/production.auto.tfvars.json"
+portal_journal_configuration "$root" "$scratch/original.json" "$bucket" >"$desired" || stop
+account=$(jq -er .account_id "$scratch/original.json")
+retained="$root/recovery/backend-source/manifest.json"
+retained_sha=$(jq -er .statePlaintextSha256 "$retained")
+
+stage=plan-receipt
+unset GH_HOST GH_ENTERPRISE_HOST GH_ENTERPRISE_TOKEN GH_DEBUG GH_FORCE_TTY
+export GH_CONFIG_DIR="$scratch/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_PAGER=cat
+gh api "repos/devantler-tech/cloudflare/actions/runs/$PLAN_RUN_ID" >"$scratch/plan-run.json" 2>/dev/null || stop
+portal_journal_plan_run "$scratch/plan-run.json" "$GITHUB_SHA" "$PLAN_RUN_ID" "$GITHUB_RUN_ID" || stop
+gh run download "$PLAN_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-plan \
+  --dir "$scratch/proposal" >/dev/null 2>&1 || stop
+portal_journal_plan_receipt "$scratch/proposal" "$GITHUB_SHA" "$PLAN_RUN_ID" "$PLAN_RECEIPT_SHA256" "$retained_sha" "$desired" || stop
+
+stage=credential
+root_token=${CLOUDFLARE_API_TOKEN:-}
+unset CLOUDFLARE_API_TOKEN
+[[ ${#root_token} -ge 20 && ${#root_token} -le 512 && $root_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop
+request() {
+  local method=$1 path=$2 output=$3
+  shift 3
+  printf 'header = "Authorization: Bearer %s"\n' "$root_token" |
+    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
+      --connect-timeout 10 --max-time 30 --max-filesize 32768 --silent \
+      --request "$method" --output "$output" --write-out '%{http_code}' \
+      --url "https://api.cloudflare.com/client/v4/accounts/$account/$path" "$@" 2>/dev/null
+}
+bucket_request() {
+  request GET "r2/buckets/$bucket${1}" "$2" --header 'cf-r2-jurisdiction: eu'
+}
+stage=session
+[[ $(request GET tokens/verify "$scratch/token.json") == 200 ]] || stop
+state_unique_json "$scratch/token.json" || stop
+parent=$(jq -er 'select(.success==true and (.errors==null or .errors==[]) and .result.status=="active")
+  | .result.id | strings | select(test("^[a-f0-9]{32}$"))' "$scratch/token.json" 2>/dev/null) || stop
+jq -n --arg parent "$parent" '{parentAccessKeyId:$parent,bucket:"cloudflare-bootstrap-state",permission:"object-read-write",ttlSeconds:900,prefixes:["cloudflare/"]}' >"$scratch/session-request.json"
+unset parent
+new_session() {
+  [[ $(request POST r2/temp-access-credentials "$scratch/session.json" --header 'Content-Type: application/json' --data-binary "@$scratch/session-request.json") == 200 ]] &&
+    backend_session "$scratch/session.json"
+}
+new_session || stop
+
+native() (
+  local mode=$1 name
+  shift
+  while IFS= read -r name; do [[ $name == PATH ]] || unset "$name"; done < <(compgen -e)
+  export HOME="$scratch/home" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1 AWS_EC2_METADATA_DISABLED=true
+  AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$scratch/session.json")
+  AWS_SECRET_ACCESS_KEY=$(jq -er .result.secretAccessKey "$scratch/session.json")
+  AWS_SESSION_TOKEN=$(jq -er .result.sessionToken "$scratch/session.json")
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  if [[ $mode == provider ]]; then export CLOUDFLARE_API_TOKEN="$root_token"; fi
+  "$@"
+)
+tf() { native "$1" timeout --kill-after=10s 240 tofu -chdir="$scratch/work" "${@:2}"; }
+capture() {
+  TMPDIR="$scratch" bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$1" "$2" "$OUTPUT_DIR/$3" \
+    "$GITHUB_SHA" "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null 2>&1
+}
+
+stage=source
+for file in "$root"/*.tf "$root/.terraform.lock.hcl"; do
+  [[ -f $file && ! -L $file && $file != *_override.tf && $file != */override.tf ]] || stop
+  cp -- "$file" "$scratch/work/"
+done
+cat >"$scratch/backend.hcl" <<HCL
+bucket = "cloudflare-bootstrap-state"
+key = "cloudflare/production.tfstate"
+workspace_key_prefix = "cloudflare/workspaces"
+region = "auto"
+endpoints = { s3 = "https://$account.r2.cloudflarestorage.com" }
+use_path_style = true
+skip_credentials_validation = true
+skip_region_validation = true
+skip_requesting_account_id = true
+skip_metadata_api_check = true
+skip_s3_checksum = true
+use_lockfile = true
+HCL
+stage=runtime-version
+tf state version -json >"$scratch/version.json" 2>/dev/null || stop
+jq -e '.terraform_version=="1.12.6"' "$scratch/version.json" >/dev/null 2>&1 || stop
+stage=initialize
+tf state init -input=false -lockfile=readonly -no-color -backend-config="$scratch/backend.hcl" >/dev/null 2>&1 || stop
+mkdir -m 700 -- "$OUTPUT_DIR" || stop
+
+if [[ $JOURNAL_PHASE == recover ]]; then
+  unset GH_TOKEN GITHUB_TOKEN
+  stage=recovered-state
+  [[ ${EXPECTED_STATE_SHA256:-} =~ ^[a-f0-9]{64}$ ]] || stop
+  tf state state pull >"$scratch/recovered.json" 2>/dev/null || stop
+  recovered_sha=$(state_hash "$scratch/recovered.json") || stop
+  [[ $recovered_sha == "$EXPECTED_STATE_SHA256" ]] || stop
+  state_unique_json "$scratch/recovered.json" || stop
+  jq -e --slurpfile retained "$retained" '.lineage==$retained[0].lineage and .serial>$retained[0].serial' "$scratch/recovered.json" >/dev/null 2>&1 || stop
+  capture "$scratch/recovered.json" "$desired" recovered || stop
+  stage=live-protection
+  [[ $(bucket_request '' "$scratch/bucket.json") == 200 &&
+    $(bucket_request /lock "$scratch/lock.json") == 200 &&
+    $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
+  portal_journal_live_protection "$bucket" "$scratch/bucket.json" "$scratch/lock.json" "$scratch/lifecycle.json" || stop
+  stage=convergence
+  tf provider plan -input=false -detailed-exitcode -lock-timeout=0s -no-color >/dev/null 2>&1 || stop
+  exit 0
+fi
+
+stage='retained-state'
+tf state state pull >"$scratch/before.json" 2>/dev/null || stop
+portal_journal_state "$root" "$scratch/before.json" || stop
+stage='bucket-absence'
+[[ $(bucket_request '' "$scratch/bucket.json") == 404 ]] || stop
+state_unique_json "$scratch/bucket.json" || stop
+jq -e '.success==false and .result==null and (.errors|type=="array" and length>0 and all(.[]; .code==10006))' \
+  "$scratch/bucket.json" >/dev/null 2>&1 || stop
+stage=plan
+tf provider plan -input=false -lock-timeout=0s -no-color -out=portal-journal.tfplan >/dev/null 2>&1 || stop
+tf state show -json portal-journal.tfplan >"$scratch/native-plan.json" 2>/dev/null || stop
+stage=boundary
+[[ $(wc -c <"$scratch/native-plan.json") -le 16777216 ]] || stop
+state_unique_json "$scratch/native-plan.json" || stop
+jq -se --arg account "$account" --arg bucket "$bucket" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
+jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==2' "$scratch/native-plan.json" >/dev/null 2>&1 || stop
+stage=before-capture
+capture "$scratch/before.json" "$scratch/original.json" before || stop
+stage=session-refresh
+new_session || stop
+stage='source-current'
+main=$(gh api repos/devantler-tech/cloudflare/commits/main --jq 'select(.commit.verification.verified==true)|.sha' 2>/dev/null) || stop
+[[ $main == "$GITHUB_SHA" ]] || stop
+unset GH_TOKEN GITHUB_TOKEN
+stage=state-current
+tf state state pull >"$scratch/current.json" 2>/dev/null || stop
+cmp -s "$scratch/before.json" "$scratch/current.json" || stop
+
+stage=apply
+apply_rc=0
+# Send SIGINT to OpenTofu alone so it can retain state and release the lock.
+native provider timeout --foreground -s INT 240 tofu -chdir="$scratch/work" apply \
+  -input=false -lock-timeout=0s -no-color portal-journal.tfplan >/dev/null 2>&1 || apply_rc=$?
+stage=result-capture
+capture_failed=false
+if [[ -f $scratch/work/errored.tfstate ]]; then
+  capture "$scratch/work/errored.tfstate" "$desired" unsaved || capture_failed=true
+fi
+tf state state pull >"$scratch/after.json" 2>/dev/null || stop
+capture "$scratch/after.json" "$desired" after || stop
+[[ $capture_failed == false ]] || stop
+stage=apply
+[[ $apply_rc == 0 && ! -e $scratch/work/errored.tfstate ]] || stop

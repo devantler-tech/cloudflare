@@ -480,6 +480,32 @@ edited to since, so retain that one even after a hand edit. The one exception is
 `errored.tfstate` in its evidence: OpenTofu could not save to R2 then, so compare both
 with the live zone and retain the one that matches.
 
+## Provision the portal account-removal journal
+
+Run **Portal journal plan** with `PLAN_PORTAL_JOURNAL` at the signed main
+revision that will execute the apply. A successful first attempt must produce
+`encrypted-portal-journal-plan` with exactly two creates and zero updates and
+deletes. Record the SHA-256 of that artifact's `manifest.json` after download.
+Keep the privately configured bucket name out of operational output.
+
+Dispatch **Provision the protected portal journal** from the same signed main
+revision with the plan run ID, manifest SHA-256 and `APPLY_PORTAL_JOURNAL`.
+The workflow independently checks the retained state, regenerates the scoped
+plan and applies the saved native plan under the remote state lock. The fresh
+runner pulls the resulting state, checks the EU bucket, 30-day lock and lack of
+object expiration, and requires a clean provider plan.
+
+Independently authenticate the `after` and `recovered` state packages before
+retaining the new generation in `recovery/backend-source/` through a signed
+pull request. Update the private configuration input to the authenticated
+paired configuration. If the apply fails part-way, retain and inspect any
+`unsaved` capture as well as the remote `after` capture. Resolve custody and
+the provider result before another apply. Do not retry an uncertain create.
+
+Storage provisioning alone does not activate customer removal. The portal and
+recovery jobs require separate bucket-scoped credentials and a successful
+fictional deletion and restore test against the registered journal.
+
 ## Recovery
 
 Retrieve short-lived Cloudflare and R2 state credentials from the independent

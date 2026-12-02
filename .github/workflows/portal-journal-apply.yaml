@@ -1,0 +1,157 @@
+name: Provision the protected portal journal
+
+"on":
+  workflow_dispatch:
+    inputs:
+      plan_run:
+        description: Successful portal journal plan run on the same signed main commit
+        required: true
+        type: string
+      receipt_sha256:
+        description: SHA-256 of that run's encrypted proposal manifest
+        required: true
+        type: string
+      confirmation:
+        description: Type APPLY_PORTAL_JOURNAL to provision the reviewed storage
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cloudflare-bootstrap-migration
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    name: Apply only the reviewed EU journal
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    outputs:
+      result_state: ${{ steps.result.outputs.state }}
+    steps:
+      - name: Require the confirmed first-attempt main dispatch
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main ||
+            "$GITHUB_REPOSITORY" != devantler-tech/cloudflare || "$GITHUB_ACTOR" != devantler ||
+            "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted ||
+            "$GITHUB_WORKFLOW_REF" != devantler-tech/cloudflare/.github/workflows/portal-journal-apply.yaml@refs/heads/main ||
+            "$CONFIRMATION" != APPLY_PORTAL_JOURNAL ]]; then
+            echo 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=UNVERIFIED stage=dispatch' >&2
+            exit 2
+          fi
+
+      - name: Check out the confirmed immutable source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the pinned OpenTofu CLI
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.12.6
+          tofu_wrapper: false
+
+      - name: Install the pinned encryption tool
+        run: |
+          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/age.tar.gz" https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$RUNNER_TEMP/age.tar.gz" | sha256sum --check --status
+          tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+
+      - name: Apply under the native state lock and capture the outcome
+        id: apply
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          JOURNAL_PHASE: apply
+          PLAN_RUN_ID: ${{ inputs.plan_run }}
+          PLAN_RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+          CLOUDFLARE_PORTAL_JOURNAL_BUCKET: ${{ secrets.CLOUDFLARE_PORTAL_JOURNAL_BUCKET }}
+          OUTPUT_DIR: ${{ runner.temp }}/portal-journal-apply
+        run: bash scripts/apply-portal-journal.sh "$GITHUB_WORKSPACE"
+
+      - name: Retain the encrypted apply captures
+        if: ${{ always() && steps.apply.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encrypted-portal-journal-apply
+          path: |
+            ${{ runner.temp }}/portal-journal-apply/*/manifest.json
+            ${{ runner.temp }}/portal-journal-apply/*/state.json.age
+            ${{ runner.temp }}/portal-journal-apply/*/configuration.json.age
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
+
+      - name: Bind independent recovery to the exact resulting state
+        id: result
+        run: |
+          result="$RUNNER_TEMP/portal-journal-apply/after"
+          bash scripts/check-state-recovery-package.sh "$GITHUB_WORKSPACE" "$result" >/dev/null
+          state=$(jq -er '.statePlaintextSha256 | select(test("^[a-f0-9]{64}$"))' "$result/manifest.json")
+          printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
+
+  recover:
+    name: Recover the exact state and verify live journal protections
+    needs: apply
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Check out the confirmed immutable source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the pinned OpenTofu CLI
+        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.12.6
+          tofu_wrapper: false
+
+      - name: Install the pinned encryption tool
+        run: |
+          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/age.tar.gz" https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$RUNNER_TEMP/age.tar.gz" | sha256sum --check --status
+          tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+
+      - name: Read state and verify the journal without applying changes
+        id: recover
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          JOURNAL_PHASE: recover
+          PLAN_RUN_ID: ${{ inputs.plan_run }}
+          PLAN_RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
+          EXPECTED_STATE_SHA256: ${{ needs.apply.outputs.result_state }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+          CLOUDFLARE_PORTAL_JOURNAL_BUCKET: ${{ secrets.CLOUDFLARE_PORTAL_JOURNAL_BUCKET }}
+          OUTPUT_DIR: ${{ runner.temp }}/portal-journal-recovery
+        run: bash scripts/apply-portal-journal.sh "$GITHUB_WORKSPACE"
+
+      - name: Retain the encrypted independent capture
+        if: ${{ always() && steps.recover.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encrypted-portal-journal-recovery
+          path: |
+            ${{ runner.temp }}/portal-journal-recovery/recovered/manifest.json
+            ${{ runner.temp }}/portal-journal-recovery/recovered/state.json.age
+            ${{ runner.temp }}/portal-journal-recovery/recovered/configuration.json.age
+          if-no-files-found: warn
+          retention-days: 7
+          compression-level: 0
+          overwrite: false
+          include-hidden-files: false
