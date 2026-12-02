@@ -9,7 +9,7 @@ backend_configuration_input() {
 }
 # Bind private configuration bytes to the reviewed encrypted capture before
 # deriving any provider account or backend destination from those values.
-backend_configuration() {
+retained_backend_configuration() {
   local root=$1 file=$2 package="$1/recovery/backend-source"
   [[ -f "$file" && ! -L "$file" && $(wc -c < "$file") -le 8388608 ]] || return 1
   bash "$root/scripts/check-state-recovery-package.sh" "$root" "$package" >/dev/null 2>&1 || return 1
@@ -17,9 +17,29 @@ backend_configuration() {
   state_unique_json "$file" || return 1
   jq -e '
     keys==["account_id","account_tokens","dns_records","r2_buckets","r2_lifecycle_rules","zone_name"] and
-    (.account_id|type=="string" and test("^[a-f0-9]{32}$")) and
-    (.r2_buckets|keys)==["cloudflare-bootstrap-state"]
+    (.account_id|type=="string" and test("^[a-f0-9]{32}$")) and (.r2_buckets|type=="object")
   ' "$file" >/dev/null 2>&1
+}
+# Keep bootstrap and migration bound to the reviewed original storage scope.
+backend_configuration() {
+  retained_backend_configuration "$1" "$2" &&
+    jq -e '(.r2_buckets|keys)==["cloudflare-bootstrap-state"]' "$2" >/dev/null 2>&1
+}
+# The live DNS workflow may read a retained configuration after journal
+# provisioning. Its separate plan guard still limits writes to DNS resources.
+backend_live_configuration() {
+  retained_backend_configuration "$1" "$2" || return 1
+  jq -e '
+    (.r2_buckets|keys) as $buckets |
+    if $buckets==["cloudflare-bootstrap-state"] then true
+    elif ($buckets|length)==2 and (.r2_buckets|has("cloudflare-bootstrap-state")) then
+      (($buckets-["cloudflare-bootstrap-state"])[0]) as $journal |
+      ($journal|test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z")) and
+      (.r2_buckets[$journal]|.jurisdiction=="eu" and .account_removal_journal==true and .retention_lock_days==30) and
+      (.r2_lifecycle_rules[$journal]|
+        .==null or (type=="array" and all(.[]; .enabled==false or .delete_objects_after_days==null)))
+    else false end
+  ' "$2" >/dev/null 2>&1
 }
 # Decode one captured state through stdin. Base64 avoids transport trimming;
 # the registered full byte digest remains mandatory before producing a file.

@@ -49,7 +49,7 @@ mkdir "$scratch/evidence" "$scratch/home" "$scratch/work"
 recipient=$(state_recipient "$root")
 printf '%s' "$CLOUDFLARE_BOOTSTRAP_CONFIGURATION" | backend_configuration_input > "$scratch/configuration.json" || stop
 unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION
-backend_configuration "$root" "$scratch/configuration.json" || stop
+backend_live_configuration "$root" "$scratch/configuration.json" || stop
 jq -e '.zone_name=="devantler.tech"' "$scratch/configuration.json" >/dev/null 2>&1 || stop
 account=$(jq -er .account_id "$scratch/configuration.json")
 retained="$root/recovery/backend-source/manifest.json"
