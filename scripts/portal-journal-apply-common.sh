@@ -46,17 +46,17 @@ portal_journal_custody_receipt() {
 # Verify the selected manifest and both ciphertexts. The fresh configuration
 # must match the proposal byte for byte before an apply can generate its plan.
 portal_journal_plan_receipt() (
-  local directory=$1 source=$2 run=$3 receipt=$4 retained=$5 desired=$6
+  local directory=$1 source=$2 run=$3 receipt=$4 retained=$5 desired=$6 creates=${7:-}
   local manifest="$directory/manifest.json" manifest_sha desired_sha configuration_cipher plan_cipher
   [[ $source =~ ^[a-f0-9]{40}$ && $run =~ ^[1-9][0-9]{5,15}$ &&
-    $receipt =~ ^[a-f0-9]{64}$ && $retained =~ ^[a-f0-9]{64}$ &&
+    $receipt =~ ^[a-f0-9]{64}$ && $retained =~ ^[a-f0-9]{64}$ && ($creates == 1 || $creates == 2) &&
     -d $directory && ! -L $directory && -f $manifest && ! -L $manifest &&
     $(wc -c <"$manifest") -le 8192 &&
     -f $desired && ! -L $desired && $(wc -c <"$desired") -le 8388608 ]] || return 1
   manifest_sha=$(state_hash "$manifest") || return 1
   [[ $manifest_sha == "$receipt" ]] && state_unique_json "$manifest" || return 1
   desired_sha=$(state_hash "$desired") || return 1
-  jq -e --arg source "$source" --arg run "$run" --arg retained "$retained" --arg desired "$desired_sha" '
+  jq -e --arg source "$source" --arg run "$run" --arg retained "$retained" --arg desired "$desired_sha" --argjson creates "$creates" '
     def digest: type=="string" and test("\\A[a-f0-9]{64}\\z");
     keys==["configurationCiphertextSha256","configurationPlaintextSha256","kind","planCiphertextSha256",
       "planPlaintextSha256","resourceCreates","resourceDeletes","resourceUpdates","retainedStateSha256",
@@ -65,7 +65,7 @@ portal_journal_plan_receipt() (
     .sourceCommit==$source and (.sourceRun|tostring)==$run and .retainedStateSha256==$retained and
     .configurationPlaintextSha256==$desired and
     all(.configurationCiphertextSha256,.planCiphertextSha256,.planPlaintextSha256; digest) and
-    .resourceCreates==2 and .resourceUpdates==0 and .resourceDeletes==0
+    .resourceCreates==$creates and .resourceUpdates==0 and .resourceDeletes==0
   ' "$manifest" >/dev/null 2>&1 || return 1
   configuration_cipher=$(jq -er .configurationCiphertextSha256 "$manifest") || return 1
   plan_cipher=$(jq -er .planCiphertextSha256 "$manifest") || return 1
@@ -74,20 +74,29 @@ portal_journal_plan_receipt() (
 )
 
 # Use Cloudflare readback to establish the bucket's effective protections even
-# when the desired OpenTofu configuration and its state agree.
+# when the desired OpenTofu configuration and its state agree. The journal must
+# carry its 30-day lock. The platform recovery bucket must carry no lock, so the
+# backup tools that own its data can delete their own expired copies. Neither
+# bucket may have a lifecycle rule that expires objects.
 portal_journal_live_protection() {
-  local bucket=$1 properties=$2 lock=$3 lifecycle=$4 file
+  local profile=$1 bucket=$2 properties=$3 lock=$4 lifecycle=$5 file jurisdiction
+  jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
   for file in "$properties" "$lock" "$lifecycle"; do
     [[ -f $file && ! -L $file && $(wc -c <"$file") -le 32768 ]] || return 1
     state_unique_json "$file" || return 1
     jq -e '.success==true and (.errors==null or .errors==[]) and (.result|type=="object")' "$file" >/dev/null 2>&1 || return 1
   done
-  jq -e --arg bucket "$bucket" '.result | .name==$bucket and .jurisdiction=="eu" and .storage_class=="Standard"' \
+  jq -e --arg bucket "$bucket" --arg jurisdiction "$jurisdiction" \
+    '.result | .name==$bucket and (.jurisdiction // "default")==$jurisdiction and .storage_class=="Standard"' \
     "$properties" >/dev/null 2>&1 || return 1
-  jq -e '.result.rules | type=="array" and length==1 and
-    (.[0] | .id=="account-removal-retention" and .enabled==true and .prefix=="" and
-      .condition.type=="Age" and .condition.maxAgeSeconds==2592000 and .condition.date==null)' \
-    "$lock" >/dev/null 2>&1 || return 1
+  if [[ $profile == platform-recovery ]]; then
+    jq -e '.result.rules | . == null or (type=="array" and length==0)' "$lock" >/dev/null 2>&1 || return 1
+  else
+    jq -e '.result.rules | type=="array" and length==1 and
+      (.[0] | .id=="account-removal-retention" and .enabled==true and .prefix=="" and
+        .condition.type=="Age" and .condition.maxAgeSeconds==2592000 and .condition.date==null)' \
+      "$lock" >/dev/null 2>&1 || return 1
+  fi
   jq -e '.result.rules | type=="array" and all(.[];
     (.enabled|type=="boolean") and (.enabled==false or .deleteObjectsTransition==null))' \
     "$lifecycle" >/dev/null 2>&1

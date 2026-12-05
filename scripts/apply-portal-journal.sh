@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Provision only the separately reviewed EU account-removal journal.
+# Provision only one separately reviewed R2 bucket addition: the EU
+# account-removal journal or the platform recovery bucket (R2_BUCKET_PROFILE).
 set +x
 set -euo pipefail
 umask 077
@@ -28,7 +29,14 @@ root=$1
 source "$root/scripts/portal-journal-apply-common.sh"
 
 stage=configuration
-bucket=${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}
+profile=${R2_BUCKET_PROFILE:-}
+bucket_profile "$profile" || stop
+bucket=$(bucket_profile_name "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
+jurisdiction=$(bucket_profile_jurisdiction "$profile") || stop
+creates=$(bucket_profile_creates "$profile") || stop
+# Only a bucket in a jurisdiction is addressed with the jurisdiction header.
+jurisdiction_header=()
+if [[ $jurisdiction != default ]]; then jurisdiction_header=(--header "cf-r2-jurisdiction: $jurisdiction"); fi
 [[ ${PLAN_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ && ${PLAN_RECEIPT_SHA256:-} =~ ^[a-f0-9]{64}$ &&
   -n ${GH_TOKEN:-} && -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} &&
   ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
@@ -41,7 +49,7 @@ mkdir "$scratch/home" "$scratch/work" "$scratch/proposal" "$scratch/custody" "$s
 printf '%s' "$CLOUDFLARE_BOOTSTRAP_CONFIGURATION" | backend_configuration_input >"$scratch/original.json" || stop
 unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION CLOUDFLARE_PORTAL_JOURNAL_BUCKET
 desired="$scratch/work/production.auto.tfvars.json"
-portal_journal_configuration "$root" "$scratch/original.json" "$bucket" >"$desired" || stop
+portal_journal_configuration "$root" "$scratch/original.json" "$bucket" "$profile" >"$desired" || stop
 account=$(jq -er .account_id "$scratch/original.json")
 retained="$root/recovery/backend-source/manifest.json"
 retained_sha=$(jq -er .statePlaintextSha256 "$retained")
@@ -62,7 +70,7 @@ gh api "repos/devantler-tech/cloudflare/actions/runs/$PLAN_RUN_ID" >"$scratch/pl
 portal_journal_plan_run "$scratch/plan-run.json" "$GITHUB_SHA" "$PLAN_RUN_ID" "$GITHUB_RUN_ID" || stop
 gh run download "$PLAN_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-plan \
   --dir "$scratch/proposal" >/dev/null 2>&1 || stop
-portal_journal_plan_receipt "$scratch/proposal" "$GITHUB_SHA" "$PLAN_RUN_ID" "$PLAN_RECEIPT_SHA256" "$retained_sha" "$desired" || stop
+portal_journal_plan_receipt "$scratch/proposal" "$GITHUB_SHA" "$PLAN_RUN_ID" "$PLAN_RECEIPT_SHA256" "$retained_sha" "$desired" "$creates" || stop
 
 stage=credential
 root_token=${CLOUDFLARE_API_TOKEN:-}
@@ -78,7 +86,7 @@ request() {
       --url "https://api.cloudflare.com/client/v4/accounts/$account/$path" "$@" 2>/dev/null
 }
 bucket_request() {
-  request GET "r2/buckets/$bucket${1}" "$2" --header 'cf-r2-jurisdiction: eu'
+  request GET "r2/buckets/$bucket${1}" "$2" "${jurisdiction_header[@]}"
 }
 stage=session
 [[ $(request GET tokens/verify "$scratch/token.json") == 200 ]] || stop
@@ -172,7 +180,7 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   [[ $(bucket_request '' "$scratch/bucket.json") == 200 &&
     $(bucket_request /lock "$scratch/lock.json") == 200 &&
     $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
-  portal_journal_live_protection "$bucket" "$scratch/bucket.json" "$scratch/lock.json" "$scratch/lifecycle.json" || stop
+  portal_journal_live_protection "$profile" "$bucket" "$scratch/bucket.json" "$scratch/lock.json" "$scratch/lifecycle.json" || stop
   stage=convergence
   tf provider plan -input=false -detailed-exitcode -lock-timeout=0s -no-color >/dev/null 2>&1 || stop
   exit 0
@@ -203,8 +211,8 @@ tf state show -json portal-journal.tfplan >"$scratch/native-plan.json" 2>/dev/nu
 stage=boundary
 [[ $(wc -c <"$scratch/native-plan.json") -le 16777216 ]] || stop
 state_unique_json "$scratch/native-plan.json" || stop
-jq -se --arg account "$account" --arg bucket "$bucket" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
-jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==2' "$scratch/native-plan.json" >/dev/null 2>&1 || stop
+jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
+jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==$creates' --argjson creates "$creates" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
 stage=before-capture
 capture "$checkpoint" "$scratch/original.json" before || stop
 stage='session-refresh'
