@@ -8,6 +8,11 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 domain=pub-0123456789abcdef0123456789abcdef.r2.dev
 
+if GITHUB_EVENT_NAME=pull_request bash "$root/scripts/read-witness-managed-origin.sh" private \
+  > "$scratch/out" 2> "$scratch/error"; then exit 1; fi
+[[ ! -s $scratch/out ]]
+grep -Fxq 'WITNESS_DISCOVERY_ORIGIN=UNVERIFIED stage=dispatch' "$scratch/error"
+
 jq -n '{
   account_id:("1"*32),zone_name:"example.invalid",account_tokens:{},dns_records:{},r2_lifecycle_rules:{},
   r2_buckets:{"cloudflare-bootstrap-state":{jurisdiction:"default"},
