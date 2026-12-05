@@ -11,7 +11,8 @@ refuse() {
 
 [[ $# == 1 && ($1 == private || $1 == public) &&
   ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
-  ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_ACTOR:-} == devantler &&
+  ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REF_PROTECTED:-} == true &&
+  ${GITHUB_ACTOR:-} == devantler && ${GITHUB_ACTOR_ID:-} == 26203420 &&
   ${GITHUB_RUN_ATTEMPT:-} == 1 && ${RUNNER_ENVIRONMENT:-} == github-hosted &&
   ${CONFIRMATION:-} == RUN_WITNESS_DISCOVERY &&
   ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/witness-discovery-trial.yaml@refs/heads/main &&

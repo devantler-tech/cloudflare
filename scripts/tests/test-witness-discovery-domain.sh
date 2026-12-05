@@ -155,7 +155,8 @@ execute() {
   if [[ $phase == recover ]]; then confirmation=RECOVER_WITNESS_DISCOVERY; run=123456791; fi
   FIXTURE_MODE=$mode FIXTURE_DIR=$fixture FIXTURE_ISSUER=$issuer FIXTURE_REAL_MKTEMP=$real_mktemp \
     GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_REF=refs/heads/main \
-    GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1 RUNNER_ENVIRONMENT=github-hosted CONFIRMATION=$confirmation \
+    GITHUB_REF_PROTECTED=${FIXTURE_REF_PROTECTED:-true} GITHUB_ACTOR=devantler GITHUB_ACTOR_ID=${FIXTURE_ACTOR_ID:-26203420} \
+    GITHUB_RUN_ATTEMPT=1 RUNNER_ENVIRONMENT=github-hosted CONFIRMATION=$confirmation \
     GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/witness-discovery-trial.yaml@refs/heads/main \
     GITHUB_SHA=$source GITHUB_RUN_ID=$run CUSTODY_RUN_ID=123456788 GH_TOKEN=fixture-github-read \
     CLOUDFLARE_API_TOKEN=fixture-cloudflare-token CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$fixture/configuration.json")" \
@@ -164,6 +165,12 @@ execute() {
     bash "$fixture/root/scripts/apply-witness-discovery-domain.sh" "$phase" > "$fixture/receipt.out" 2> "$fixture/error"
 }
 require_success() { execute "$@" || { cat "$fixture/error" >&2; exit 1; }; }
+
+if FIXTURE_REF_PROTECTED=false execute checkpoint unprotected; then exit 1; fi
+grep -Fxq 'WITNESS_DISCOVERY_DOMAIN=UNVERIFIED stage=dispatch' "$fixture/error"
+if FIXTURE_ACTOR_ID=111111 execute checkpoint wrong-actor; then exit 1; fi
+grep -Fxq 'WITNESS_DISCOVERY_DOMAIN=UNVERIFIED stage=dispatch' "$fixture/error"
+[[ ! -e $fixture/sessions && ! -e $fixture/unprotected && ! -e $fixture/wrong-actor ]]
 
 require_success checkpoint checkpoint
 grep -Fxq object-read-only "$fixture/sessions"

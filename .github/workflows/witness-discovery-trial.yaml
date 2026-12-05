@@ -25,6 +25,10 @@ permissions:
   actions: read
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: cloudflare-bootstrap-migration
   cancel-in-progress: false
@@ -44,7 +48,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == devantler-tech/cloudflare &&
-             "$GITHUB_REF" == refs/heads/main && "$GITHUB_ACTOR" == devantler &&
+             "$GITHUB_REF" == refs/heads/main && "$GITHUB_REF_PROTECTED" == true &&
+             "$GITHUB_ACTOR" == devantler && "$GITHUB_ACTOR_ID" == 26203420 &&
              "$GITHUB_RUN_ATTEMPT" == 1 && "$RUNNER_ENVIRONMENT" == github-hosted &&
              "$GITHUB_WORKFLOW_REF" == devantler-tech/cloudflare/.github/workflows/witness-discovery-trial.yaml@refs/heads/main &&
              "$CUSTODY_RUN_ID" =~ ^[1-9][0-9]{5,15}$ ]]
@@ -90,7 +95,7 @@ jobs:
       CUSTODY_RUN_ID: ${{ inputs.custody_run }}
       WITNESS_ISSUER: ${{ needs.origin.outputs.issuer }}
       WITNESS_RUN_STAMP: ${{ github.run_id }}.${{ github.run_attempt }}
-      WITNESS_PRODUCT_SHA: 0d6e4bb9b04ba18b885800214d64bf11c1f685e2
+      WITNESS_PRODUCT_SHA: ac4657d09da3e419f770f358c4122442670bf34a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

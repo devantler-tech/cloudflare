@@ -54,7 +54,8 @@ real_mktemp=$(command -v mktemp)
 read_origin() {
   FIXTURE_MODE=$1 FIXTURE_ROOT=$root FIXTURE_DIR=$scratch FIXTURE_MKTEMP=$real_mktemp FIXTURE_DOMAIN=$domain \
     GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_REF=refs/heads/main \
-    GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1 RUNNER_ENVIRONMENT=github-hosted CONFIRMATION=RUN_WITNESS_DISCOVERY \
+    GITHUB_REF_PROTECTED=true GITHUB_ACTOR=devantler GITHUB_ACTOR_ID=26203420 \
+    GITHUB_RUN_ATTEMPT=1 RUNNER_ENVIRONMENT=github-hosted CONFIRMATION=RUN_WITNESS_DISCOVERY \
     GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/witness-discovery-trial.yaml@refs/heads/main \
     GITHUB_SHA=7777777777777777777777777777777777777777 GH_TOKEN=fixture-github-read \
     CLOUDFLARE_API_TOKEN=fixture-cloudflare-read-token CLOUDFLARE_BOOTSTRAP_CONFIGURATION=$configuration \
