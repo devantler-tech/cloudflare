@@ -24,7 +24,31 @@ func TestWorkspaceListingRefusesIncompleteOrAmbiguousEvidence(t *testing.T) {
 		{"error", `<Error><Code>AccessDenied</Code></Error>`, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := emptyWorkspaceListing([]byte(test.raw), "state-fixture", "proof/workspaces/"); got != test.want {
+			if got := completeObjectListing([]byte(test.raw), "state-fixture", "proof/workspaces/", nil); got != test.want {
+				t.Fatalf("got %v want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestWitnessListingRequiresOnlyTheTwoStagedKeys(t *testing.T) {
+	const bucket = "world-at-ruin-witness-discovery"
+	expected := []string{".well-known/openid-configuration", "keys"}
+	valid := `<ListBucketResult><Name>` + bucket + `</Name><Prefix></Prefix><KeyCount>2</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>.well-known/openid-configuration</Key></Contents><Contents><Key>keys</Key></Contents></ListBucketResult>`
+	for _, test := range []struct {
+		name, raw string
+		want      bool
+	}{
+		{"complete", valid, true},
+		{"foreign key", strings.Replace(valid, "<Key>keys</Key>", "<Key>extra</Key>", 1), false},
+		{"duplicate key", strings.Replace(valid, "<Key>keys</Key>", "<Key>.well-known/openid-configuration</Key>", 1), false},
+		{"ambiguous key", strings.Replace(valid, "<Key>keys</Key>", "<Key>extra</Key><Key>keys</Key>", 1), false},
+		{"foreign prefix", strings.Replace(valid, "<Prefix></Prefix>", "<Prefix>foreign/</Prefix>", 1), false},
+		{"wrong count", strings.Replace(valid, "<KeyCount>2", "<KeyCount>3", 1), false},
+		{"truncated", strings.Replace(valid, "false", "true", 1), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := completeObjectListing([]byte(test.raw), bucket, "", expected); got != test.want {
 				t.Fatalf("got %v want %v", got, test.want)
 			}
 		})

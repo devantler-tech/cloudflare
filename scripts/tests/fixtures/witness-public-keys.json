@@ -1,0 +1,22 @@
+[
+  {
+    "crv": "P-256",
+    "kid": "one",
+    "kty": "EC",
+    "x": "NO0AFKdPwOEDNr_Qs0VGcNWQWW90HfkTStbRBZMG6-Y",
+    "y": "gKSasR6lLPRlL27AsCpK7H_fOKnFyPP3YWmWzYo8-Ic"
+  },
+  {
+    "crv": "P-384",
+    "kid": "two",
+    "kty": "EC",
+    "x": "hJRIuS_xhnFaOIGXWfL6QaarblxqsIiQoq1xtW7-KkA37a8oGpPPDuSRQ5_trXQg",
+    "y": "QMfkgh-kI80a2BAw2nsBXmSMBedogZ7AFtl0y1ZgjDXL_3FtnN9IsM9k2u__hsxL"
+  },
+  {
+    "e": "AQAB",
+    "kid": "three",
+    "kty": "RSA",
+    "n": "v3WzjCZuzHvbwMIAOWitbfQ7dP7_p0bnYYpJC-OFxE677puRJO4JKHow1QUbUEY-9GjxmCj7dUbrmhmxufJNB_V_eA5jedbTFsPUulXU0BwI6546pt6ZnZs9m8e2J6cXUNsrUB7nGQKXgQOLXjDZSWvipyY-wDHB4XKygJ91C92cq4EjmiO3_NZPAIpg27utA8M_845CDwRhwzofg4UdDVRfqi-JQUgKWKtVph2Frc-t50n6m6ySGvA4nmG9LxR624tyiz5W0JzEiDoozdRxdoRXlmg1c4_4H7hLW5Aolg47ERjIpca-Dm403fT-NkwZ6xPVWuI8YXAlxMxtZE15OQ"
+  }
+]

@@ -8,6 +8,12 @@ shellcheck scripts/*.sh scripts/tests/*.sh
 scripts/tests/test-no-destructive-plan.sh
 bash scripts/tests/test-portal-journal-plan.sh
 bash scripts/tests/test-witness-discovery-plan.sh
+bash scripts/tests/test-witness-discovery-public.sh
+bash scripts/tests/test-witness-discovery-artifact.sh
+bash scripts/tests/test-witness-discovery-object-store.sh
+bash scripts/tests/test-witness-discovery-configuration.sh
+bash scripts/tests/test-witness-managed-origin.sh
+bash scripts/tests/test-witness-discovery-domain.sh
 bash scripts/tests/test-portal-journal-proposal.sh
 bash scripts/tests/test-portal-journal-plan-receipt.sh
 bash scripts/tests/test-portal-journal-apply.sh

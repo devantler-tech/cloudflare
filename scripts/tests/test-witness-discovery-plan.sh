@@ -73,6 +73,21 @@ reject retire '.resource_changes += [{address:"cloudflare_dns_record.primary",ch
 reject retire '.resource_changes += [.resource_changes[1]]' 'a duplicate domain resource'
 reject retire '.variables.r2_buckets.value["world-at-ruin-witness-discovery"].retention_lock_days = 90' 'an object retention lock'
 
+retire_drift='
+  .resource_drift = [(.resource_changes[1] | .change |= {actions, before:.after, after:.before})]
+'
+plan retire | jq "$retire_drift" | check retire
+public_drift=$(plan retire | jq -c "$retire_drift | .resource_drift")
+if plan publish | jq --argjson drift "$public_drift" '.resource_drift=$drift' | check publish; then
+  echo 'The witness plan guard accepted private-to-public drift during publication.' >&2
+  exit 1
+fi
+reject retire "$retire_drift | .resource_drift += [.resource_drift[0]]" 'duplicate domain drift'
+reject retire "$retire_drift | .resource_drift[0].address = \"cloudflare_zone.primary\"" 'drift in another resource'
+reject retire "$retire_drift | .resource_drift[0].change.after.domain = \"other.invalid\"" 'a drifted origin identity'
+reject retire "$retire_drift | .resource_drift[0].change.before.enabled = true" 'drift without the known private baseline'
+reject retire "$retire_drift | .resource_drift[0].change.after = (.resource_drift[0].change.after | .unknown = true)" 'non-visibility drift'
+
 if { plan publish; plan publish; } | check publish; then
   echo 'The witness plan guard accepted more than one plan.' >&2
   exit 1

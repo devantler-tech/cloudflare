@@ -35,6 +35,20 @@ def correct_domain:
         (.change.after | del(.enabled, .domain, .id, .bucket_id)))
     end);
 
+# An interrupted publication can enable the domain before its state write.
+# Retirement may reconcile that one observed change as it disables the URL.
+def allowed_drift:
+  if . == null or . == [] then true
+  elif $operation == "retire" then
+    type == "array" and length == 1 and (.[0] |
+      .address == address("cloudflare_r2_managed_domain"; "witness_discovery")
+      and .type == "cloudflare_r2_managed_domain" and scoped
+      and .previous_address == null and .change.importing == null
+      and .change.actions == ["update"]
+      and .change.before.bucket_name == bucket and .change.before.enabled == false
+      and .change.after.enabled == true and (.change.before + {enabled:true}) == .change.after)
+  else false end;
+
 def correct_declaration:
   .variables.account_id.value == $account
   and (.variables.r2_buckets.value[bucket] |
@@ -63,6 +77,6 @@ and ($account | test("\\A[0-9a-f]{32}\\z"))
 and length == 1
 and (.[0] |
   type == "object" and (.format_version | test("\\A1\\.[0-9]+\\z")) and .errored == false
-  and (.resource_drift | . == null or . == [])
+  and (.resource_drift | allowed_drift)
   and (.deferred_changes | . == null or . == [])
   and correct_declaration and (.resource_changes | correct_changes))
