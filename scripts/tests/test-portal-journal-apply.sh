@@ -158,18 +158,18 @@ case "$method $url" in
     printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
     printf 200
     ;;
-  "GET $prefix/r2/buckets/platform-recovery")
+  "GET $prefix/r2/buckets/platform-recovery"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery")
     # A default-jurisdiction bucket is addressed without a jurisdiction header.
     [[ -z $header ]]
     if cmp -s "$base/live.json" "$base/after.json"; then
-      printf '%s' '{"success":true,"errors":[],"result":{"name":"platform-recovery","jurisdiction":"default","storage_class":"Standard"}}' >"$output"
+      jq -n --arg name "${url##*/}" '{success:true,errors:[],result:{name:$name,jurisdiction:"default",storage_class:"Standard"}}' >"$output"
       printf 200
     else
       printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
       printf 404
     fi
     ;;
-  "GET $prefix/r2/buckets/platform-recovery/lock")
+  "GET $prefix/r2/buckets/platform-recovery/lock"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery/lock")
     [[ -z $header ]]
     if [[ $(cat "$base/scenario") == locked-recovery ]]; then
       printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"unreviewed","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":86400}}]}}' >"$output"
@@ -178,9 +178,16 @@ case "$method $url" in
     fi
     printf 200
     ;;
-  "GET $prefix/r2/buckets/platform-recovery/lifecycle")
+  "GET $prefix/r2/buckets/platform-recovery/lifecycle"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery/lifecycle")
     [[ -z $header ]]
     printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    printf 200
+    ;;
+  "GET $prefix/r2/buckets/world-at-ruin-witness-discovery/domains/managed")
+    [[ -z $header ]]
+    enabled=false
+    if [[ $(cat "$base/scenario") == public-witness ]]; then enabled=true; fi
+    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-witness",enabled:$enabled}}' >"$output"
     printf 200
     ;;
   'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
@@ -392,16 +399,21 @@ jq -n --slurpfile config "$scratch/desired.json" '
       change:{actions:["create"],before:null,after:{name:"platform-recovery",account_id:("a"*32),
         jurisdiction:"default",storage_class:"Standard"}}}]}
 ' >"$scratch/plan.json"
-rm -f -- "$scratch/proposal/"*
-age -r "$recipient" -o "$scratch/proposal/configuration.json.age" "$scratch/desired.json"
-age -r "$recipient" -o "$scratch/proposal/plan.json.age" "$scratch/plan.json"
-jq -n --arg source "$main" --argjson run "$plan_run" --arg state "$(state_hash "$scratch/before.json")" \
-  --arg cfg "$(state_hash "$scratch/desired.json")" --arg cfg_cipher "$(state_hash "$scratch/proposal/configuration.json.age")" \
-  --arg plan "$(state_hash "$scratch/plan.json")" --arg plan_cipher "$(state_hash "$scratch/proposal/plan.json.age")" '
-  {schemaVersion:1,kind:"cloudflare-portal-journal-plan",sourceCommit:$source,sourceRun:$run,
-    retainedStateSha256:$state,configurationPlaintextSha256:$cfg,configurationCiphertextSha256:$cfg_cipher,
-    planPlaintextSha256:$plan,planCiphertextSha256:$plan_cipher,resourceCreates:1,resourceUpdates:0,resourceDeletes:0}
-' >"$manifest"
+refresh_proposal() {
+  local creates=$1
+  rm -f -- "$scratch/proposal/"*
+  age -r "$recipient" -o "$scratch/proposal/configuration.json.age" "$scratch/desired.json"
+  age -r "$recipient" -o "$scratch/proposal/plan.json.age" "$scratch/plan.json"
+  jq -n --arg source "$main" --argjson run "$plan_run" --arg state "$(state_hash "$scratch/before.json")" \
+    --arg cfg "$(state_hash "$scratch/desired.json")" --arg cfg_cipher "$(state_hash "$scratch/proposal/configuration.json.age")" \
+    --arg plan "$(state_hash "$scratch/plan.json")" --arg plan_cipher "$(state_hash "$scratch/proposal/plan.json.age")" \
+    --argjson creates "$creates" '
+    {schemaVersion:1,kind:"cloudflare-portal-journal-plan",sourceCommit:$source,sourceRun:$run,
+      retainedStateSha256:$state,configurationPlaintextSha256:$cfg,configurationCiphertextSha256:$cfg_cipher,
+      planPlaintextSha256:$plan,planCiphertextSha256:$plan_cipher,resourceCreates:$creates,resourceUpdates:0,resourceDeletes:0}
+  ' >"$manifest"
+}
+refresh_proposal 1
 recovery_receipt=$(state_hash "$manifest")
 run_phase recovery-applied apply "$recovery_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
@@ -420,4 +432,34 @@ verify_capture "$scratch/recovery-recovered/recovered" "$scratch/after.json" "$s
 require_refusal live-protection locked-recovery recover "$recovery_receipt" "$scratch/after.json"
 require_no_apply
 printf '%s\n' 'PASS: the platform recovery bucket uses the same guarded apply and requires no retention lock.'
+
+profile=witness-discovery
+bucket=world-at-ruin-witness-discovery
+portal_journal_configuration "$scratch/root" "$scratch/original.json" "$bucket" "$profile" >"$scratch/desired.json"
+jq --arg bucket "$bucket" --slurpfile config "$scratch/desired.json" '
+  .variables=($config[0]|map_values({value:.}))
+  | .resource_changes[0].address = ("cloudflare_r2_bucket.buckets["+($bucket|@json)+"]")
+  | .resource_changes[0].change.after.name=$bucket
+  | .resource_changes += [{
+      address:("cloudflare_r2_managed_domain.witness_discovery["+($bucket|@json)+"]"),
+      type:"cloudflare_r2_managed_domain", mode:"managed", provider_name:"registry.opentofu.org/cloudflare/cloudflare",
+      change:{actions:["create"],before:null,after:{bucket_name:$bucket,account_id:("a"*32),jurisdiction:"default",enabled:false}}
+    }]
+' "$scratch/plan.json" >"$scratch/witness-plan.json"
+cp -- "$scratch/witness-plan.json" "$scratch/plan.json"
+refresh_proposal 2
+witness_receipt=$(state_hash "$manifest")
+require_refusal plan-receipt journal-as-witness apply "$receipt" "$scratch/before.json"
+require_no_apply
+run_phase witness-applied apply "$witness_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
+[[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
+verify_capture "$scratch/witness-applied/after" "$scratch/after.json" "$scratch/desired.json"
+run_phase witness-recovered recover "$witness_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
+require_no_apply
+verify_capture "$scratch/witness-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
+require_refusal live-protection public-witness recover "$witness_receipt" "$scratch/after.json"
+require_no_apply
+printf '%s\n' 'PASS: the witness apply provisions only private discovery and the independent readback rejects a public URL.'
 printf '%s\n' 'PASS: the protected journal apply verifies authority, preserves encrypted outcomes and independently proves recovery without another apply.'

@@ -165,7 +165,7 @@ native local "$scratch/work" show -json portal-journal.tfplan >"$scratch/plan.js
 stage=boundary
 [[ $(wc -c <"$scratch/plan.json") -le 16777216 ]] || stop
 state_unique_json "$scratch/plan.json" || stop
-jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/plan.json" >/dev/null 2>&1 || stop
+bucket_provision_plan "$root" "$profile" "$account" "$bucket" "$scratch/plan.json" || stop
 jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==$creates' --argjson creates "$creates" "$scratch/plan.json" >/dev/null 2>&1 || stop
 
 read_state "$scratch/after.json"

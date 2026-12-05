@@ -10,6 +10,7 @@ name: Provision the protected portal journal
         options:
           - portal-journal
           - platform-recovery
+          - witness-discovery
       custody_run:
         description: Successful portal journal custody check on the same signed main commit
         required: true

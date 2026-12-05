@@ -7,6 +7,7 @@ cd "$repo_root"
 shellcheck scripts/*.sh scripts/tests/*.sh
 scripts/tests/test-no-destructive-plan.sh
 bash scripts/tests/test-portal-journal-plan.sh
+bash scripts/tests/test-witness-discovery-plan.sh
 bash scripts/tests/test-portal-journal-proposal.sh
 bash scripts/tests/test-portal-journal-plan-receipt.sh
 bash scripts/tests/test-portal-journal-apply.sh

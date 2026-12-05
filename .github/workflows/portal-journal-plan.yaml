@@ -10,6 +10,7 @@ name: Portal journal plan
         options:
           - portal-journal
           - platform-recovery
+          - witness-discovery
       confirmation:
         description: Type PLAN_PORTAL_JOURNAL to prepare an encrypted storage proposal
         required: true

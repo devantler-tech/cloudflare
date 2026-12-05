@@ -41,10 +41,13 @@ input:
 |---|---|---|
 | `portal-journal` | the private name in `CLOUDFLARE_PORTAL_JOURNAL_BUCKET` | EU jurisdiction, Standard class, 30-day retention lock |
 | `platform-recovery` | `platform-recovery` | default jurisdiction, automatic location, Standard class, no retention lock and no lifecycle rule, so its owners can delete their own expired data |
+| `witness-discovery` | `world-at-ruin-witness-discovery` | default jurisdiction, automatic location, Standard class, no retention lock or lifecycle rule, with the development URL disabled |
 
 The plan check reads one full saved plan and binds it to the reviewed account,
 bucket and profile. It permits creation of that bucket (and, for the journal,
-its lock), and accepts an unchanged plan after provisioning. Run the check
+its lock), and accepts an unchanged plan after provisioning. The witness
+profile uses `scripts/check-witness-discovery-plan.jq` with `operation=provision`
+and requires exactly the private bucket and its disabled development URL. Run the journal or recovery check
 against private plan JSON with `jq -se --arg account "$account_id" --arg bucket "$bucket_name" --arg profile "$profile" -f scripts/check-portal-journal-plan.jq "$plan_file"`.
 The protected workflow owns plan generation, state custody and apply. Every
 bucket keeps `prevent_destroy`.
@@ -52,7 +55,7 @@ bucket keeps `prevent_destroy`.
 The **Portal journal plan** workflow accepts `PLAN_PORTAL_JOURNAL` from the
 confirmed maintainer on `main`. For the journal, set
 `CLOUDFLARE_PORTAL_JOURNAL_BUCKET` to the approved private bucket name; the
-platform recovery profile needs no private name. The workflow reads the authoritative state
+other two profiles use fixed names. The workflow reads the authoritative state
 through a short-lived read-only session, checks its retained digest and plans
 against a local copy. It checks the source state again before handing over the
 encrypted proposed variables, plan and digest manifest for review.

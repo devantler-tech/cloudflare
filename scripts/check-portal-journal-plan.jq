@@ -71,7 +71,8 @@ def correct_changes:
 ($profile == "portal-journal" or $profile == "platform-recovery")
 and ($account | test("\\A[0-9a-f]{32}\\z"))
 and ($bucket | test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z"))
-and (if journal then $bucket != "platform-recovery" else $bucket == "platform-recovery" end)
+and (if journal then $bucket != "platform-recovery" and $bucket != "world-at-ruin-witness-discovery"
+     else $bucket == "platform-recovery" end)
 and length == 1
 and (.[0] |
   type == "object" and (.format_version | test("\\A1\\.[0-9]+\\z")) and .errored == false

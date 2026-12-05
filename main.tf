@@ -40,6 +40,22 @@ resource "cloudflare_r2_bucket" "buckets" {
   }
 }
 
+locals {
+  witness_discovery_bucket = "world-at-ruin-witness-discovery"
+}
+
+resource "cloudflare_r2_managed_domain" "witness_discovery" {
+  for_each = {
+    for name, bucket in var.r2_buckets : name => bucket
+    if name == local.witness_discovery_bucket
+  }
+
+  account_id   = var.account_id
+  bucket_name  = cloudflare_r2_bucket.buckets[each.key].name
+  jurisdiction = cloudflare_r2_bucket.buckets[each.key].jurisdiction
+  enabled      = each.value.witness_discovery_public
+}
+
 resource "cloudflare_r2_bucket_lock" "retention" {
   for_each = {
     for name, bucket in var.r2_buckets : name => bucket

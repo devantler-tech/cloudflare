@@ -32,11 +32,12 @@ variable "dns_records" {
 variable "r2_buckets" {
   description = "R2 buckets keyed by their immutable bucket name."
   type = map(object({
-    jurisdiction            = optional(string, "default")
-    location                = optional(string)
-    storage_class           = optional(string, "Standard")
-    retention_lock_days     = optional(number)
-    account_removal_journal = optional(bool, false)
+    jurisdiction             = optional(string, "default")
+    location                 = optional(string)
+    storage_class            = optional(string, "Standard")
+    retention_lock_days      = optional(number)
+    account_removal_journal  = optional(bool, false)
+    witness_discovery_public = optional(bool, false)
   }))
   default = {}
 
@@ -67,6 +68,17 @@ variable "r2_buckets" {
       bucket.retention_lock_days == null || contains(["default", "eu", "fedramp"], lower(bucket.jurisdiction))
     ])
     error_message = "The pinned Cloudflare provider supports archive retention locks in the default, eu and fedramp jurisdictions."
+  }
+
+  validation {
+    condition = alltrue([
+      for name, bucket in var.r2_buckets : name == local.witness_discovery_bucket ? (
+        bucket.storage_class == "Standard" &&
+        bucket.retention_lock_days == null &&
+        !bucket.account_removal_journal
+      ) : !bucket.witness_discovery_public
+    ])
+    error_message = "Only the dedicated Standard witness discovery bucket can use the trial development URL. The bucket must allow test objects to be removed."
   }
 }
 

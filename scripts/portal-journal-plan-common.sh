@@ -4,19 +4,20 @@ source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend
 
 # Each reviewed bucket addition has a fixed profile: its declaration, its
 # jurisdiction and the number of resources its plan creates. The portal
-# journal's name is private; the platform recovery bucket has a fixed name.
-bucket_profile() { [[ ${1:-} == portal-journal || ${1:-} == platform-recovery ]]; }
+# journal's name is private. The recovery and witness buckets have fixed names.
+bucket_profile() { [[ ${1:-} == portal-journal || ${1:-} == platform-recovery || ${1:-} == witness-discovery ]]; }
 bucket_profile_jurisdiction() {
-  case ${1:-} in portal-journal) printf eu ;; platform-recovery) printf default ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal) printf eu ;; platform-recovery|witness-discovery) printf default ;; *) return 1 ;; esac
 }
 bucket_profile_creates() {
-  case ${1:-} in portal-journal) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal|witness-discovery) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
 }
 bucket_profile_name() {
   local profile=$1 private=${2:-}
   case $profile in
     portal-journal) printf '%s' "$private" ;;
     platform-recovery) printf platform-recovery ;;
+    witness-discovery) printf world-at-ruin-witness-discovery ;;
     *) return 1 ;;
   esac
 }
@@ -29,9 +30,9 @@ portal_journal_configuration() {
   local root=$1 file=$2 bucket=$3 profile=${4:-} derived
   bucket_profile "$profile" || return 1
   [[ $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state ]] || return 1
-  # The journal and the platform recovery bucket never share a name.
+  # Reserve the fixed names for their own profiles.
   if [[ $profile == portal-journal ]]; then
-    [[ $bucket != platform-recovery ]] || return 1
+    [[ $bucket != platform-recovery && $bucket != world-at-ruin-witness-discovery ]] || return 1
   else
     [[ $bucket == "$(bucket_profile_name "$profile")" ]] || return 1
   fi
@@ -40,6 +41,8 @@ portal_journal_configuration() {
     select((.r2_buckets|has($bucket)|not) and (.r2_lifecycle_rules|has($bucket)|not))
     | .r2_buckets[$bucket] = (if $profile == "portal-journal" then
         {jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true}
+      elif $profile == "witness-discovery" then
+        {jurisdiction:"default",storage_class:"Standard",witness_discovery_public:false}
       else
         {jurisdiction:"default",storage_class:"Standard"}
       end)
@@ -47,6 +50,22 @@ portal_journal_configuration() {
   # jq ends its output with exactly one newline, which $(...) removed.
   reviewed_buckets <(printf '%s\n' "$derived") || return 1
   printf '%s\n' "$derived"
+}
+
+bucket_provision_plan() {
+  local root=$1 profile=$2 account=$3 bucket=$4 plan=$5
+  case $profile in
+    witness-discovery)
+      [[ $bucket == "$(bucket_profile_name "$profile")" ]] || return 1
+      jq -se --arg account "$account" --arg operation provision \
+        -f "$root/scripts/check-witness-discovery-plan.jq" "$plan"
+      ;;
+    portal-journal|platform-recovery)
+      jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" \
+        -f "$root/scripts/check-portal-journal-plan.jq" "$plan"
+      ;;
+    *) return 1 ;;
+  esac >/dev/null 2>&1
 }
 
 # Verify the native state against the independently retained package. A shared

@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Provision only one separately reviewed R2 bucket addition: the EU
-# account-removal journal or the platform recovery bucket (R2_BUCKET_PROFILE).
+# Provision one separately reviewed R2 bucket addition (R2_BUCKET_PROFILE).
 set +x
 set -euo pipefail
 umask 077
@@ -65,7 +64,7 @@ gh run download "$CUSTODY_RUN_ID" --repo devantler-tech/cloudflare --name encryp
   --dir "$scratch/custody" >/dev/null 2>&1 || stop
 portal_journal_custody_receipt "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
 
-stage=plan-receipt
+stage='plan-receipt'
 gh api "repos/devantler-tech/cloudflare/actions/runs/$PLAN_RUN_ID" >"$scratch/plan-run.json" 2>/dev/null || stop
 portal_journal_plan_run "$scratch/plan-run.json" "$GITHUB_SHA" "$PLAN_RUN_ID" "$GITHUB_RUN_ID" || stop
 gh run download "$PLAN_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-plan \
@@ -186,7 +185,12 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   [[ $(bucket_request '' "$scratch/bucket.json") == 200 &&
     $(bucket_request /lock "$scratch/lock.json") == 200 &&
     $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
-  portal_journal_live_protection "$profile" "$bucket" "$scratch/bucket.json" "$scratch/lock.json" "$scratch/lifecycle.json" || stop
+  domain=''
+  if [[ $profile == witness-discovery ]]; then
+    domain="$scratch/managed-domain.json"
+    [[ $(bucket_request /domains/managed "$domain") == 200 ]] || stop
+  fi
+  portal_journal_live_protection "$profile" "$bucket" "$scratch/bucket.json" "$scratch/lock.json" "$scratch/lifecycle.json" "$domain" || stop
   stage=convergence
   tf provider plan -input=false -detailed-exitcode -lock-timeout=0s -no-color >/dev/null 2>&1 || stop
   exit 0
@@ -217,7 +221,7 @@ tf state show -json portal-journal.tfplan >"$scratch/native-plan.json" 2>/dev/nu
 stage=boundary
 [[ $(wc -c <"$scratch/native-plan.json") -le 16777216 ]] || stop
 state_unique_json "$scratch/native-plan.json" || stop
-jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
+bucket_provision_plan "$root" "$profile" "$account" "$bucket" "$scratch/native-plan.json" || stop
 jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==$creates' --argjson creates "$creates" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
 stage=before-capture
 capture "$checkpoint" "$scratch/original.json" before || stop
