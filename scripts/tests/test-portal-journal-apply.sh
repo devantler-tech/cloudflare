@@ -22,7 +22,7 @@ cat >"$scratch/original.json" <<'JSON'
 {"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","zone_name":"example.invalid","dns_records":{},"r2_buckets":{"cloudflare-bootstrap-state":{}},"r2_lifecycle_rules":{},"account_tokens":{}}
 JSON
 cat >"$scratch/before.json" <<'JSON'
-{"version":4,"terraform_version":"1.12.6","serial":2,"lineage":"12345678-1234-1234-1234-123456789abc","outputs":{},"resources":[{"mode":"managed","type":"cloudflare_zone","name":"primary","instances":[{"attributes":{"name":"example.invalid","account":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}]}]}
+{"version":4,"terraform_version":"1.12.6","serial":2,"lineage":"12345678-1234-1234-1234-123456789abc","outputs":{},"resources":[{"mode":"managed","type":"cloudflare_zone","name":"primary","instances":[{"attributes":{"name":"example.invalid","account":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}]}],"check_results":[{"object_kind":"resource","config_addr":"cloudflare_zone.primary","status":"pass","objects":[{"object_addr":"cloudflare_zone.primary","status":"pass"}]},{"object_kind":"var","config_addr":"var.r2_buckets","status":"pass","objects":[{"object_addr":"var.r2_buckets","status":"pass"}]},{"object_kind":"resource","config_addr":"cloudflare_dns_record.records","status":"pass","objects":[{"object_addr":"cloudflare_dns_record.records[\"a\"]","status":"pass"},{"object_addr":"cloudflare_dns_record.records[\"b\"]","status":"pass"}]}]}
 JSON
 jq '.serial+=1 | .resources += [{mode:"managed", type:"cloudflare_r2_bucket",name:"buckets"}]' \
   "$scratch/before.json" >"$scratch/after.json"
@@ -226,6 +226,16 @@ case "$*" in
       else
         jq -S . "$base/live.json"
       fi
+    elif [[ $scenario == reordered-checks || $scenario == reordered-recovery ]]; then
+      # OpenTofu writes check results in map order, so two reads of one
+      # state can list them differently. Alternate the order on each read.
+      if (($(grep -c '^state pull$' "$base/native-calls") % 2)); then
+        jq '.check_results |= (reverse | map(.objects |= reverse))' "$base/live.json"
+      else
+        cat "$base/live.json"
+      fi
+    elif [[ $scenario == changed-check ]]; then
+      jq '.check_results[0].status = "fail"' "$base/live.json"
     else
       cat "$base/live.json"
     fi
@@ -337,6 +347,14 @@ require_refusal source-current moved-main apply "$receipt" "$scratch/before.json
 require_no_apply
 require_refusal retained-state mismatched-raw apply "$receipt" "$scratch/before.json"
 require_no_apply
+# Check results in another order are the same state; a changed result is not.
+run_phase reordered-checks apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
+[[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
+verify_capture "$scratch/reordered-checks/before" "$scratch/before.json" "$scratch/original.json"
+verify_capture "$scratch/reordered-checks/after" "$scratch/after.json" "$scratch/desired.json"
+require_refusal retained-state changed-check apply "$receipt" "$scratch/before.json"
+require_no_apply
 run_phase raw-custody apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
@@ -353,6 +371,9 @@ run_phase recovered recover "$receipt" "$scratch/after.json" || { cat "$scratch/
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
+run_phase reordered-recovery recover "$receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
+require_no_apply
 require_refusal recovered-state wrong-recovery recover "$receipt" "$scratch/stale.json"
 require_no_apply
 require_refusal live-protection expired-lock recover "$receipt" "$scratch/after.json"
