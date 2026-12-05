@@ -29,7 +29,8 @@ jq '.serial+=1 | .resources += [{mode:"managed", type:"cloudflare_r2_bucket",nam
 jq '.serial+=1 | .outputs.unexpected={value:true}' "$scratch/before.json" >"$scratch/stale.json"
 bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/root" "$scratch/before.json" "$scratch/original.json" \
   "$scratch/root/recovery/backend-source" "$main" "$plan_run" 2026-12-01T22:00:00Z >/dev/null
-portal_journal_configuration "$scratch/root" "$scratch/original.json" "$bucket" >"$scratch/desired.json"
+profile=portal-journal
+portal_journal_configuration "$scratch/root" "$scratch/original.json" "$bucket" "$profile" >"$scratch/desired.json"
 
 jq -n --arg bucket "$bucket" --slurpfile config "$scratch/desired.json" '
   def create($kind; $name; $value):
@@ -157,6 +158,31 @@ case "$method $url" in
     printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
     printf 200
     ;;
+  "GET $prefix/r2/buckets/platform-recovery")
+    # A default-jurisdiction bucket is addressed without a jurisdiction header.
+    [[ -z $header ]]
+    if cmp -s "$base/live.json" "$base/after.json"; then
+      printf '%s' '{"success":true,"errors":[],"result":{"name":"platform-recovery","jurisdiction":"default","storage_class":"Standard"}}' >"$output"
+      printf 200
+    else
+      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+      printf 404
+    fi
+    ;;
+  "GET $prefix/r2/buckets/platform-recovery/lock")
+    [[ -z $header ]]
+    if [[ $(cat "$base/scenario") == locked-recovery ]]; then
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"unreviewed","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":86400}}]}}' >"$output"
+    else
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    fi
+    printf 200
+    ;;
+  "GET $prefix/r2/buckets/platform-recovery/lifecycle")
+    [[ -z $header ]]
+    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    printf 200
+    ;;
   'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
     expected=$(printf '%s\n' 'user = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'header = "x-amz-security-token: SYNTHETIC_SESSION_TOKEN"')
     [[ $signing == aws:amz:auto:s3 && $authorization == "$expected" ]]
@@ -267,7 +293,7 @@ run_phase() {
     CONFIRMATION=APPLY_PORTAL_JOURNAL JOURNAL_PHASE="$phase" PLAN_RUN_ID="$plan_run" PLAN_RECEIPT_SHA256="$digest" \
     CUSTODY_RUN_ID="$custody_id" \
     EXPECTED_STATE_SHA256="$after_sha" GH_TOKEN=synthetic-github-workflow-token \
-    CLOUDFLARE_API_TOKEN=synthetic-cloudflare-apply-token CLOUDFLARE_PORTAL_JOURNAL_BUCKET="$bucket" \
+    CLOUDFLARE_API_TOKEN=synthetic-cloudflare-apply-token CLOUDFLARE_PORTAL_JOURNAL_BUCKET=fixture-portal-journal R2_BUCKET_PROFILE="$profile" \
     CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$scratch/original.json")" OUTPUT_DIR="$scratch/$scenario" \
     bash "$root/scripts/apply-portal-journal.sh" "$scratch/root" >"$scratch/run.out" 2>&1
 }
@@ -333,4 +359,44 @@ require_refusal live-protection expired-lock recover "$receipt" "$scratch/after.
 require_no_apply
 require_refusal convergence drifted-recovery recover "$receipt" "$scratch/after.json"
 require_no_apply
+
+# The platform recovery profile: the same guarded path adds one default-
+# jurisdiction Standard bucket and requires it to carry no retention lock.
+profile=platform-recovery
+portal_journal_configuration "$scratch/root" "$scratch/original.json" platform-recovery "$profile" >"$scratch/desired.json"
+jq -n --slurpfile config "$scratch/desired.json" '
+  {format_version:"1.2",errored:false,variables:($config[0]|map_values({value:.})),resource_changes:[
+    {address:"cloudflare_r2_bucket.buckets[\"platform-recovery\"]",type:"cloudflare_r2_bucket",mode:"managed",
+      provider_name:"registry.opentofu.org/cloudflare/cloudflare",
+      change:{actions:["create"],before:null,after:{name:"platform-recovery",account_id:("a"*32),
+        jurisdiction:"default",storage_class:"Standard"}}}]}
+' >"$scratch/plan.json"
+rm -f -- "$scratch/proposal/"*
+age -r "$recipient" -o "$scratch/proposal/configuration.json.age" "$scratch/desired.json"
+age -r "$recipient" -o "$scratch/proposal/plan.json.age" "$scratch/plan.json"
+jq -n --arg source "$main" --argjson run "$plan_run" --arg state "$(state_hash "$scratch/before.json")" \
+  --arg cfg "$(state_hash "$scratch/desired.json")" --arg cfg_cipher "$(state_hash "$scratch/proposal/configuration.json.age")" \
+  --arg plan "$(state_hash "$scratch/plan.json")" --arg plan_cipher "$(state_hash "$scratch/proposal/plan.json.age")" '
+  {schemaVersion:1,kind:"cloudflare-portal-journal-plan",sourceCommit:$source,sourceRun:$run,
+    retainedStateSha256:$state,configurationPlaintextSha256:$cfg,configurationCiphertextSha256:$cfg_cipher,
+    planPlaintextSha256:$plan,planCiphertextSha256:$plan_cipher,resourceCreates:1,resourceUpdates:0,resourceDeletes:0}
+' >"$manifest"
+recovery_receipt=$(state_hash "$manifest")
+run_phase recovery-applied apply "$recovery_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
+[[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
+if grep -q 'r2/buckets/fixture-portal-journal' "$scratch/provider-calls"; then
+  printf '%s\n' 'FAIL: the platform recovery apply addressed the journal bucket' >&2
+  exit 1
+fi
+verify_capture "$scratch/recovery-applied/after" "$scratch/after.json" "$scratch/desired.json"
+# A receipt for the journal profile cannot be reused for the recovery bucket.
+require_refusal plan-receipt journal-receipt apply "$receipt" "$scratch/before.json"
+run_phase recovery-recovered recover "$recovery_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
+require_no_apply
+verify_capture "$scratch/recovery-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
+require_refusal live-protection locked-recovery recover "$recovery_receipt" "$scratch/after.json"
+require_no_apply
+printf '%s\n' 'PASS: the platform recovery bucket uses the same guarded apply and requires no retention lock.'
 printf '%s\n' 'PASS: the protected journal apply verifies authority, preserves encrypted outcomes and independently proves recovery without another apply.'

@@ -2,18 +2,51 @@
 # shellcheck source=scripts/r2-backend-common.sh
 source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend-common.sh"
 
-# Derive the new journal from the authenticated retained variables. The private
-# bucket name is the only new input, and the retained state bucket stays bound.
+# Each reviewed bucket addition has a fixed profile: its declaration, its
+# jurisdiction and the number of resources its plan creates. The portal
+# journal's name is private; the platform recovery bucket has a fixed name.
+bucket_profile() { [[ ${1:-} == portal-journal || ${1:-} == platform-recovery ]]; }
+bucket_profile_jurisdiction() {
+  case ${1:-} in portal-journal) printf eu ;; platform-recovery) printf default ;; *) return 1 ;; esac
+}
+bucket_profile_creates() {
+  case ${1:-} in portal-journal) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
+}
+bucket_profile_name() {
+  local profile=$1 private=${2:-}
+  case $profile in
+    portal-journal) printf '%s' "$private" ;;
+    platform-recovery) printf platform-recovery ;;
+    *) return 1 ;;
+  esac
+}
+
+# Derive the new bucket from the authenticated retained variables. The bucket
+# name is the only new input, and the retained state bucket stays bound. The
+# retained variables may already hold earlier reviewed additions; the result
+# must still hold only reviewed additions (so never a second journal).
 portal_journal_configuration() {
-  local root=$1 file=$2 bucket=$3
+  local root=$1 file=$2 bucket=$3 profile=${4:-} derived
+  bucket_profile "$profile" || return 1
   [[ $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state ]] || return 1
-  backend_configuration "$root" "$file" || return 1
-  jq -e --arg bucket "$bucket" '
+  # The journal and the platform recovery bucket never share a name.
+  if [[ $profile == portal-journal ]]; then
+    [[ $bucket != platform-recovery ]] || return 1
+  else
+    [[ $bucket == "$(bucket_profile_name "$profile")" ]] || return 1
+  fi
+  backend_live_configuration "$root" "$file" || return 1
+  derived=$(jq -e --arg bucket "$bucket" --arg profile "$profile" '
     select((.r2_buckets|has($bucket)|not) and (.r2_lifecycle_rules|has($bucket)|not))
-    | .r2_buckets[$bucket] = {
-        jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true
-      }
-  ' "$file" 2>/dev/null
+    | .r2_buckets[$bucket] = (if $profile == "portal-journal" then
+        {jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true}
+      else
+        {jurisdiction:"default",storage_class:"Standard"}
+      end)
+  ' "$file" 2>/dev/null) || return 1
+  # jq ends its output with exactly one newline, which $(...) removed.
+  reviewed_buckets <(printf '%s\n' "$derived") || return 1
+  printf '%s\n' "$derived"
 }
 
 # Verify the native state against the independently retained package. A shared

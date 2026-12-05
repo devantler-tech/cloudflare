@@ -41,6 +41,72 @@ for scenario in journal third-bucket expiring-journal foreign-journal; do
     exit 1
   fi
 done
+# The platform recovery bucket is the other reviewed addition. It may sit beside
+# the state bucket with or without the journal, only in its exact shape.
+recovery_bucket='{"jurisdiction":"default","storage_class":"Standard"}'
+journal_bucket='{"jurisdiction":"eu","storage_class":"Standard","retention_lock_days":30,"account_removal_journal":true}'
+for scenario in recovery journal-and-recovery recovery-eu recovery-locked recovery-expiring recovery-infrequent \
+  recovery-located recovery-journal-flag two-journals; do
+  mkdir -p "$scratch/$scenario/.github" "$scratch/$scenario/recovery"
+  ln -s "$root/scripts" "$scratch/$scenario/scripts"
+  cp "$scratch/root/.github/dns-recovery-recipient.txt" "$scratch/$scenario/.github/"
+  jq --arg scenario "$scenario" --argjson recovery "$recovery_bucket" --argjson journal "$journal_bucket" '
+    .r2_buckets["platform-recovery"]=$recovery
+    | if $scenario=="journal-and-recovery" then .r2_buckets["fixture-portal-journal"]=$journal
+      elif $scenario=="recovery-eu" then .r2_buckets["platform-recovery"].jurisdiction="eu"
+      elif $scenario=="recovery-locked" then .r2_buckets["platform-recovery"].retention_lock_days=90
+      elif $scenario=="recovery-expiring" then .r2_lifecycle_rules["platform-recovery"]=[{enabled:true,delete_objects_after_days:31}]
+      elif $scenario=="recovery-infrequent" then .r2_buckets["platform-recovery"].storage_class="InfrequentAccess"
+      elif $scenario=="recovery-located" then .r2_buckets["platform-recovery"].location="weur"
+      elif $scenario=="recovery-journal-flag" then .r2_buckets["platform-recovery"].account_removal_journal=true
+      elif $scenario=="two-journals" then .r2_buckets["fixture-portal-journal"]=$journal | .r2_buckets["fixture-second-journal"]=$journal
+      else . end
+  ' "$scratch/configuration.json" >"$scratch/$scenario.json"
+  bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/$scenario" "$scratch/state.json" "$scratch/$scenario.json" \
+    "$scratch/$scenario/recovery/backend-source" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 123456789 2026-11-02T12:00:00Z >/dev/null
+  case $scenario in
+    recovery|journal-and-recovery)
+      backend_live_configuration "$scratch/$scenario" "$scratch/$scenario.json"
+      if backend_configuration "$scratch/$scenario" "$scratch/$scenario.json"; then
+        printf 'FAIL: the frozen bootstrap admitted %s\n' "$scenario" >&2
+        exit 1
+      fi
+      ;;
+    *)
+      if backend_live_configuration "$scratch/$scenario" "$scratch/$scenario.json"; then
+        printf 'FAIL: the live backend admitted %s\n' "$scenario" >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+# Additions run one after another, in either order: each derives from the
+# retained configuration that already holds the earlier one. A second journal
+# or a second platform recovery bucket is never derived.
+# shellcheck source=scripts/portal-journal-plan-common.sh
+source "$root/scripts/portal-journal-plan-common.sh"
+portal_journal_configuration "$scratch/journal" "$scratch/journal.json" platform-recovery platform-recovery \
+  >"$scratch/journal-then-recovery.json"
+jq -e --argjson recovery "$recovery_bucket" '.r2_buckets["platform-recovery"]==$recovery and
+  (.r2_buckets|keys)==["cloudflare-bootstrap-state","fixture-portal-journal","platform-recovery"]' \
+  "$scratch/journal-then-recovery.json" >/dev/null
+portal_journal_configuration "$scratch/recovery" "$scratch/recovery.json" fixture-portal-journal portal-journal \
+  >"$scratch/recovery-then-journal.json"
+jq -e '(.r2_buckets|keys)==["cloudflare-bootstrap-state","fixture-portal-journal","platform-recovery"]' \
+  "$scratch/recovery-then-journal.json" >/dev/null
+reject_derivation() {
+  if portal_journal_configuration "$scratch/$1" "$scratch/$1.json" "$2" "$3" >"$scratch/unexpected.json"; then
+    printf 'FAIL: derived %s\n' "$4" >&2
+    exit 1
+  fi
+  [[ ! -s "$scratch/unexpected.json" ]]
+}
+reject_derivation journal fixture-second-journal portal-journal 'a second journal'
+reject_derivation recovery platform-recovery platform-recovery 'a second platform recovery bucket'
+reject_derivation journal-and-recovery fixture-second-journal portal-journal 'a second journal beside recovery'
+reject_derivation recovery-eu fixture-portal-journal portal-journal 'an addition beside a misshapen recovery bucket'
+
 jq '.account_tokens.fictional={}' "$scratch/journal.json" >"$scratch/tampered-journal.json"
 if backend_live_configuration "$scratch/journal" "$scratch/tampered-journal.json"; then
   printf '%s\n' 'FAIL: live configuration bypassed the authenticated digest' >&2

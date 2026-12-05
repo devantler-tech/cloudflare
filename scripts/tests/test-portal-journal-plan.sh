@@ -38,7 +38,7 @@ JSON
 fi
 
 check() {
-  jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-portal-journal \
+  jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-portal-journal --arg profile portal-journal \
     -f "$root/scripts/check-portal-journal-plan.jq" >/dev/null
 }
 
@@ -78,3 +78,70 @@ if { cat "$plan"; cat "$plan"; } | check; then
   exit 1
 fi
 echo 'PASS: the portal journal plan protects only the dedicated EU bucket and retention lock.'
+
+# The platform recovery profile: one Standard bucket in the default
+# jurisdiction, with no retention lock and no lifecycle rule.
+recovery=$(mktemp)
+trap 'rm -f -- "$plan" "$recovery"' EXIT
+cat >"$recovery" <<'JSON'
+{
+  "format_version": "1.2",
+  "errored": false,
+  "variables": {
+    "account_id": {"value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    "r2_buckets": {"value":{"platform-recovery":{"jurisdiction":"default","location":null,"storage_class":"Standard","retention_lock_days":null,"account_removal_journal":false}}},
+    "r2_lifecycle_rules":{"value":{}}
+  },
+  "resource_changes": [
+    {
+      "address": "cloudflare_r2_bucket.buckets[\"platform-recovery\"]",
+      "mode":"managed",
+      "type":"cloudflare_r2_bucket",
+      "provider_name":"registry.opentofu.org/cloudflare/cloudflare",
+      "change":{"actions":["create"],"before":null,"after":{"name":"platform-recovery","account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","jurisdiction":"default","storage_class":"Standard"}}
+    }
+  ]
+}
+JSON
+check_recovery() {
+  jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket platform-recovery --arg profile platform-recovery \
+    -f "$root/scripts/check-portal-journal-plan.jq" >/dev/null
+}
+if ! check_recovery <"$recovery"; then
+  echo 'The platform recovery bucket should be accepted.' >&2
+  exit 1
+fi
+reject_recovery() {
+  if jq "$1" "$recovery" | check_recovery; then
+    printf 'The guard accepted a recovery plan that should be refused: %s\n' "$2" >&2
+    exit 1
+  fi
+}
+reject_recovery '.resource_changes += [{"address":"cloudflare_r2_bucket_lock.retention[\"platform-recovery\"]","mode":"managed","type":"cloudflare_r2_bucket_lock","provider_name":"registry.opentofu.org/cloudflare/cloudflare","change":{"actions":["create"],"before":null,"after":{"bucket_name":"platform-recovery","account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","jurisdiction":"default"}}}]' 'retention lock'
+reject_recovery '.resource_changes += [{"address":"cloudflare_r2_bucket_lifecycle.rules[\"platform-recovery\"]","mode":"managed","type":"cloudflare_r2_bucket_lifecycle","provider_name":"registry.opentofu.org/cloudflare/cloudflare","change":{"actions":["create"],"before":null,"after":{"bucket_name":"platform-recovery","account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","jurisdiction":"default"}}}]' 'lifecycle rule'
+reject_recovery '.variables.r2_buckets.value["platform-recovery"].retention_lock_days = 90' 'declared retention lock'
+reject_recovery '.variables.r2_buckets.value["platform-recovery"].account_removal_journal = true' 'declared journal'
+reject_recovery '.variables.r2_buckets.value["platform-recovery"].jurisdiction = "eu"' 'declared jurisdiction'
+reject_recovery '.variables.r2_buckets.value["platform-recovery"].location = "weur"' 'declared location hint'
+reject_recovery '.variables.r2_lifecycle_rules.value["platform-recovery"] = []' 'declared lifecycle rules'
+reject_recovery '.resource_changes[0].change.after.jurisdiction = "eu"' 'EU bucket'
+reject_recovery '.resource_changes[0].change.after.storage_class = "InfrequentAccess"' 'Infrequent Access class'
+reject_recovery '.resource_changes[0].change.after.name = "other-recovery"' 'different bucket'
+reject_recovery '.resource_changes[0].change.actions = ["delete","create"]' 'replaced bucket'
+reject_recovery '.resource_changes[0].change.importing.id = "unreviewed"' 'unexpected import'
+reject_recovery '.resource_changes += [{"address":"cloudflare_dns_record.primary","change":{"actions":["update"]}}]' 'DNS change'
+if jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket other-recovery --arg profile platform-recovery \
+  -f "$root/scripts/check-portal-journal-plan.jq" <"$recovery" >/dev/null; then
+  echo 'The guard accepted another name for the platform recovery bucket.' >&2
+  exit 1
+fi
+if check <"$recovery"; then
+  echo 'The journal guard accepted the platform recovery bucket.' >&2
+  exit 1
+fi
+if jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-portal-journal --arg profile archive \
+  -f "$root/scripts/check-portal-journal-plan.jq" <"$plan" >/dev/null; then
+  echo 'The guard accepted an unknown profile.' >&2
+  exit 1
+fi
+echo 'PASS: the platform recovery plan adds only one default-jurisdiction Standard bucket, without lock or lifecycle rule.'

@@ -31,7 +31,14 @@ root=$1
 source "$root/scripts/portal-journal-plan-common.sh"
 
 stage=configuration
-bucket=${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}
+profile=${R2_BUCKET_PROFILE:-}
+bucket_profile "$profile" || stop
+bucket=$(bucket_profile_name "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
+jurisdiction=$(bucket_profile_jurisdiction "$profile") || stop
+creates=$(bucket_profile_creates "$profile") || stop
+# Only a bucket in a jurisdiction is addressed with the jurisdiction header.
+jurisdiction_header=()
+if [[ $jurisdiction != default ]]; then jurisdiction_header=(--header "cf-r2-jurisdiction: $jurisdiction"); fi
 [[ -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} && ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
   $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
   -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
@@ -46,7 +53,7 @@ mkdir "$scratch/home" "$scratch/remote" "$scratch/work" "$scratch/proposal"
 recipient=$(state_recipient "$root")
 printf '%s' "$CLOUDFLARE_BOOTSTRAP_CONFIGURATION" | backend_configuration_input >"$scratch/configuration.json"
 unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION CLOUDFLARE_PORTAL_JOURNAL_BUCKET
-portal_journal_configuration "$root" "$scratch/configuration.json" "$bucket" >"$scratch/work/production.auto.tfvars.json" || stop
+portal_journal_configuration "$root" "$scratch/configuration.json" "$bucket" "$profile" >"$scratch/work/production.auto.tfvars.json" || stop
 account=$(jq -er .account_id "$scratch/configuration.json")
 
 stage=credential
@@ -67,7 +74,7 @@ request() {
 
 require_bucket_absence() {
   local status
-  status=$(request GET "r2/buckets/$bucket" "$scratch/bucket.json" --header 'cf-r2-jurisdiction: eu') || return 1
+  status=$(request GET "r2/buckets/$bucket" "$scratch/bucket.json" "${jurisdiction_header[@]}") || return 1
   [[ $status == 404 ]] && state_unique_json "$scratch/bucket.json" &&
     jq -e '.success==false and .result==null and (.errors|type=="array" and length>0 and all(.[]; .code==10006))' \
       "$scratch/bucket.json" >/dev/null 2>&1
@@ -158,8 +165,8 @@ native local "$scratch/work" show -json portal-journal.tfplan >"$scratch/plan.js
 stage=boundary
 [[ $(wc -c <"$scratch/plan.json") -le 16777216 ]] || stop
 state_unique_json "$scratch/plan.json" || stop
-jq -se --arg account "$account" --arg bucket "$bucket" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/plan.json" >/dev/null 2>&1 || stop
-jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==2' "$scratch/plan.json" >/dev/null 2>&1 || stop
+jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/plan.json" >/dev/null 2>&1 || stop
+jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==$creates' --argjson creates "$creates" "$scratch/plan.json" >/dev/null 2>&1 || stop
 
 read_state "$scratch/after.json"
 stage=state-changed
@@ -181,10 +188,10 @@ for digest in "$state_digest" "$config_digest" "$config_cipher" "$plan_digest" "
   [[ $digest =~ ^[a-f0-9]{64}$ ]] || stop
 done
 jq -n --arg sha "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --arg state "$state_digest" \
-  --arg cfg "$config_digest" --arg cfgCipher "$config_cipher" --arg plan "$plan_digest" --arg planCipher "$plan_cipher" '
+  --arg cfg "$config_digest" --argjson creates "$creates" --arg cfgCipher "$config_cipher" --arg plan "$plan_digest" --arg planCipher "$plan_cipher" '
   {schemaVersion:1,kind:"cloudflare-portal-journal-plan",sourceCommit:$sha,sourceRun:$run,
     retainedStateSha256:$state,configurationPlaintextSha256:$cfg,configurationCiphertextSha256:$cfgCipher,
-    planPlaintextSha256:$plan,planCiphertextSha256:$planCipher,resourceCreates:2,resourceUpdates:0,resourceDeletes:0}
+    planPlaintextSha256:$plan,planCiphertextSha256:$planCipher,resourceCreates:$creates,resourceUpdates:0,resourceDeletes:0}
 ' >"$scratch/proposal/manifest.json" || stop
 mkdir -m 700 -- "$OUTPUT_DIR" || stop
 output_created=true

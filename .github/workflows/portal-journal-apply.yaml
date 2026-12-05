@@ -3,6 +3,13 @@ name: Provision the protected portal journal
 "on":
   workflow_dispatch:
     inputs:
+      bucket:
+        description: The reviewed R2 bucket addition the plan run prepared
+        required: true
+        type: choice
+        options:
+          - portal-journal
+          - platform-recovery
       custody_run:
         description: Successful portal journal custody check on the same signed main commit
         required: true
@@ -30,7 +37,7 @@ concurrency:
 
 jobs:
   apply:
-    name: Apply only the reviewed EU journal
+    name: Apply only the reviewed bucket addition
     runs-on: ubuntu-latest
     timeout-minutes: 18
     outputs:
@@ -73,6 +80,7 @@ jobs:
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
           JOURNAL_PHASE: apply
+          R2_BUCKET_PROFILE: ${{ inputs.bucket }}
           CUSTODY_RUN_ID: ${{ inputs.custody_run }}
           PLAN_RUN_ID: ${{ inputs.plan_run }}
           PLAN_RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
@@ -107,7 +115,7 @@ jobs:
           printf 'state=%s\n' "$state" >> "$GITHUB_OUTPUT"
 
   recover:
-    name: Recover the exact state and verify live journal protections
+    name: Recover the exact state and verify live bucket protections
     needs: apply
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -136,6 +144,7 @@ jobs:
         env:
           CONFIRMATION: ${{ inputs.confirmation }}
           JOURNAL_PHASE: recover
+          R2_BUCKET_PROFILE: ${{ inputs.bucket }}
           CUSTODY_RUN_ID: ${{ inputs.custody_run }}
           PLAN_RUN_ID: ${{ inputs.plan_run }}
           PLAN_RECEIPT_SHA256: ${{ inputs.receipt_sha256 }}
