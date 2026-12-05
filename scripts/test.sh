@@ -9,6 +9,7 @@ scripts/tests/test-no-destructive-plan.sh
 bash scripts/tests/test-portal-journal-plan.sh
 bash scripts/tests/test-witness-discovery-plan.sh
 bash scripts/tests/test-witness-discovery-public.sh
+bash scripts/tests/test-witness-discovery-artifact.sh
 bash scripts/tests/test-portal-journal-proposal.sh
 bash scripts/tests/test-portal-journal-plan-receipt.sh
 bash scripts/tests/test-portal-journal-apply.sh
