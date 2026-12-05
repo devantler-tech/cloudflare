@@ -22,9 +22,11 @@ bucket_profile_name() {
 }
 
 # Derive the new bucket from the authenticated retained variables. The bucket
-# name is the only new input, and the retained state bucket stays bound.
+# name is the only new input, and the retained state bucket stays bound. The
+# retained variables may already hold earlier reviewed additions; the result
+# must still hold only reviewed additions (so never a second journal).
 portal_journal_configuration() {
-  local root=$1 file=$2 bucket=$3 profile=${4:-}
+  local root=$1 file=$2 bucket=$3 profile=${4:-} derived
   bucket_profile "$profile" || return 1
   [[ $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state ]] || return 1
   # The journal and the platform recovery bucket never share a name.
@@ -33,15 +35,18 @@ portal_journal_configuration() {
   else
     [[ $bucket == "$(bucket_profile_name "$profile")" ]] || return 1
   fi
-  backend_configuration "$root" "$file" || return 1
-  jq -e --arg bucket "$bucket" --arg profile "$profile" '
+  backend_live_configuration "$root" "$file" || return 1
+  derived=$(jq -e --arg bucket "$bucket" --arg profile "$profile" '
     select((.r2_buckets|has($bucket)|not) and (.r2_lifecycle_rules|has($bucket)|not))
     | .r2_buckets[$bucket] = (if $profile == "portal-journal" then
         {jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true}
       else
         {jurisdiction:"default",storage_class:"Standard"}
       end)
-  ' "$file" 2>/dev/null
+  ' "$file" 2>/dev/null) || return 1
+  # jq ends its output with exactly one newline, which $(...) removed.
+  reviewed_buckets <(printf '%s\n' "$derived") || return 1
+  printf '%s\n' "$derived"
 }
 
 # Verify the native state against the independently retained package. A shared
