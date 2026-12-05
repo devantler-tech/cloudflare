@@ -21,6 +21,7 @@ readonly discovery_key=.well-known/openid-configuration jwks_key=keys
 case $mode in
   upload) [[ $# == 3 ]] || stop input; actions='["PutObject"]' ;;
   cleanup) [[ $# == 1 ]] || stop input; actions='["HeadObject","DeleteObject"]' ;;
+  census) [[ $# == 1 ]] || stop input; actions='["ListObjectsV2"]' ;;
   *) stop input ;;
 esac
 
@@ -35,10 +36,15 @@ if [[ $mode == upload ]]; then
   bash "$root/scripts/validate-witness-discovery-artifact.sh" "$2" "$3" > "$scratch/validated.json" || stop artifact
   jq -c .discovery "$scratch/validated.json" > "$scratch/discovery.json"
   jq -c .jwks "$scratch/validated.json" > "$scratch/jwks.json"
+elif [[ $mode == census ]]; then
+  GOWORK=off GOFLAGS='' GOTOOLCHAIN=local go build -trimpath \
+    -o "$scratch/check-listing" "$root/scripts/check-native-workspace-list.go" >/dev/null 2>&1 || stop census-build
 fi
 
 jq -n --arg parent "$parent" --arg bucket "$bucket" --arg discovery "$discovery_key" --arg jwks "$jwks_key" \
-  --argjson actions "$actions" '{parentAccessKeyId:$parent,bucket:$bucket,ttlSeconds:900,actions:$actions,objects:[$discovery,$jwks]}' \
+  --arg mode "$mode" --argjson actions "$actions" '
+    {parentAccessKeyId:$parent,bucket:$bucket,ttlSeconds:900,actions:$actions}
+    | if $mode == "census" then . else .+{objects:[$discovery,$jwks]} end' \
   > "$scratch/grant.json"
 curl_limits=(--proto '=https' --noproxy '*' --max-redirs 0 --connect-timeout 8 --max-time 25 --max-filesize 32768 --silent)
 result=$(printf 'header = "Authorization: Bearer %s"\n' "$parent_secret" |
@@ -54,16 +60,19 @@ access=$(jq -er .result.accessKeyId "$scratch/session.json")
 secret=$(jq -er .result.secretAccessKey "$scratch/session.json")
 session_token=$(jq -er .result.sessionToken "$scratch/session.json")
 s3() {
-  local method=$1 key=$2
+  local method=$1 key=$2 url="https://$account.r2.cloudflarestorage.com/$bucket"
   shift 2
+  if [[ -n $key ]]; then url="$url/$key"; fi
   local operation=(--request "$method")
   if [[ $method == HEAD ]]; then
     operation=(--head --dump-header "$scratch/headers")
+  elif [[ $method == GET ]]; then
+    operation=(--get)
   fi
   printf 'user = "%s:%s"\nheader = "x-amz-security-token: %s"\n' "$access" "$secret" "$session_token" |
     curl --disable --config - "${curl_limits[@]}" --aws-sigv4 'aws:amz:auto:s3' "${operation[@]}" \
       --output "$scratch/response" --write-out '%{http_code}' \
-      --url "https://$account.r2.cloudflarestorage.com/$bucket/$key" "$@" 2>/dev/null
+      --url "$url" "$@" 2>/dev/null
 }
 
 upload() {
@@ -77,18 +86,25 @@ cleanup() {
   status=$(s3 HEAD "$key") || return 1
   [[ $status == 404 ]] && return 0
   [[ $status == 200 ]] || return 1
-  owner=$(awk 'tolower($1)=="x-amz-meta-witness-run:" { sub(/\r$/, "", $2); print $2 }' "$scratch/headers") || return 1
+  owner=$(awk 'tolower($1)=="x-amz-meta-witness-run:" {
+    sub(/^[^:]*:[ \t]*/, ""); sub(/\r$/, ""); print
+  }' "$scratch/headers") || return 1
   [[ $owner == "$stamp" ]] || return 1
   [[ $(s3 DELETE "$key") == 204 ]]
 }
 
-if [[ $mode == upload ]]; then
-  upload "$discovery_key" "$scratch/discovery.json" || stop discovery-upload
-  upload "$jwks_key" "$scratch/jwks.json" || stop keys-upload
-else
-  cleanup_ok=true
-  cleanup "$discovery_key" || cleanup_ok=false
-  cleanup "$jwks_key" || cleanup_ok=false
-  [[ $cleanup_ok == true ]] || stop cleanup
-fi
+case $mode in
+  upload)
+    upload "$discovery_key" "$scratch/discovery.json" || stop discovery-upload
+    upload "$jwks_key" "$scratch/jwks.json" || stop keys-upload ;;
+  cleanup)
+    cleanup_ok=true
+    cleanup "$discovery_key" || cleanup_ok=false
+    cleanup "$jwks_key" || cleanup_ok=false
+    [[ $cleanup_ok == true ]] || stop cleanup ;;
+  census)
+    result=$(s3 GET '' --data-urlencode list-type=2 --data-urlencode prefix= --data-urlencode max-keys=1) || stop census-request
+    [[ $result == 200 ]] || stop census-request
+    "$scratch/check-listing" "$bucket" '' < "$scratch/response" >/dev/null 2>&1 || stop bucket-not-empty ;;
+esac
 printf 'WITNESS_DISCOVERY_OBJECTS=%s\n' "$mode"

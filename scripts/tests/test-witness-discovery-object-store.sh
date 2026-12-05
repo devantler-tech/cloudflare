@@ -19,7 +19,7 @@ set -euo pipefail
 config=$(cat)
 shift 3
 [[ -z ${CLOUDFLARE_WITNESS_DISCOVERY_TOKEN+x} ]]
-declare -a headers=()
+declare -a headers=() query=()
 method= url= output= body= dump=
 while (( $# )); do
   case $1 in
@@ -27,6 +27,8 @@ while (( $# )); do
     --noproxy) [[ $2 == '*' ]]; shift 2 ;;
     --max-redirs) [[ $2 == 0 ]]; shift 2 ;;
     --connect-timeout|--max-time|--max-filesize|--write-out) shift 2 ;;
+    --data-urlencode) query+=("$2"); shift 2 ;;
+    --get) method=GET; shift ;;
     --silent) shift ;;
     --aws-sigv4) [[ $2 == aws:amz:auto:s3 ]]; shift 2 ;;
     --request) method=$2; shift 2 ;;
@@ -42,10 +44,14 @@ done
 if [[ $url == "https://api.cloudflare.com/client/v4/accounts/$FIXTURE_ACCOUNT/r2/temp-access-credentials" ]]; then
   [[ $method == POST && $config == 'header = "Authorization: Bearer fixture-r2-parent-credential"' ]]
   jq -e --arg mode "$FIXTURE_MODE" --arg parent "$FIXTURE_PARENT" '
-    keys==["actions","bucket","objects","parentAccessKeyId","ttlSeconds"]
-    and .bucket=="world-at-ruin-witness-discovery" and .parentAccessKeyId==$parent
-    and .objects==[".well-known/openid-configuration","keys"] and .ttlSeconds==900
-    and .actions==(if $mode=="upload" or $mode=="collision" then ["PutObject"] else ["HeadObject","DeleteObject"] end)
+    .bucket=="world-at-ruin-witness-discovery" and .parentAccessKeyId==$parent and .ttlSeconds==900
+    and (if $mode=="empty" or $mode=="occupied" or $mode=="truncated" or $mode=="incomplete" then
+      keys==["actions","bucket","parentAccessKeyId","ttlSeconds"] and .actions==["ListObjectsV2"]
+    else
+      keys==["actions","bucket","objects","parentAccessKeyId","ttlSeconds"]
+      and .objects==[".well-known/openid-configuration","keys"]
+      and .actions==(if $mode=="upload" or $mode=="collision" then ["PutObject"] else ["HeadObject","DeleteObject"] end)
+    end)
   ' "$body" >/dev/null
   printf 'issue\n' >> "$FIXTURE_DIR/requests"
   jq -cn '{success:true,result:{accessKeyId:("b"*32),secretAccessKey:("c"*64),sessionToken:("d"*32)}}' > "$output"
@@ -54,6 +60,21 @@ if [[ $url == "https://api.cloudflare.com/client/v4/accounts/$FIXTURE_ACCOUNT/r2
 fi
 [[ $config == *'header = "x-amz-security-token: dddddddddddddddddddddddddddddddd"'* ]]
 base="https://$FIXTURE_ACCOUNT.r2.cloudflarestorage.com/world-at-ruin-witness-discovery"
+if [[ $url == "$base" ]]; then
+  [[ $method == GET ]]
+  [[ ${query[*]} == 'list-type=2 prefix= max-keys=1' ]]
+  printf 'GET bucket\n' >> "$FIXTURE_DIR/requests"
+  case $FIXTURE_MODE in
+    empty) result='<KeyCount>0</KeyCount><IsTruncated>false</IsTruncated>' ;;
+    occupied) result='<KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>foreign.json</Key></Contents>' ;;
+    truncated) result='<KeyCount>0</KeyCount><IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>' ;;
+    incomplete) result='<KeyCount>1</KeyCount><IsTruncated>false</IsTruncated>' ;;
+    *) exit 91 ;;
+  esac
+  printf '<ListBucketResult><Name>world-at-ruin-witness-discovery</Name><Prefix></Prefix>%s</ListBucketResult>\n' "$result" > "$output"
+  printf 200
+  exit
+fi
 case $url in
   "$base/.well-known/openid-configuration") key=discovery; field=discovery ;;
   "$base/keys") key=jwks; field=jwks ;;
@@ -71,7 +92,7 @@ case $method in
   HEAD)
     if [[ $FIXTURE_MODE == absent && $key == jwks ]]; then printf 404; exit; fi
     if [[ $FIXTURE_MODE == foreign && $key == discovery ]]; then
-      printf 'X-Amz-Meta-Witness-Run: 7654311.1\r\n' > "$dump"
+      printf 'X-Amz-Meta-Witness-Run: 7654321.1 foreign\r\n' > "$dump"
     else
       printf 'X-Amz-Meta-Witness-Run: 7654321.1\r\n' > "$dump"
     fi
@@ -105,4 +126,10 @@ if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery' ]]
 if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 1; fi
 [[ ! -s $scratch/requests ]]
-printf '%s\n' 'PASS: short-lived exact-object grants, no overwrite and ownership-bound cleanup'
+run empty census || { cat "$scratch/error" >&2; exit 1; }
+[[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
+if run occupied census; then exit 1; fi
+if run truncated census; then exit 1; fi
+if run incomplete census; then exit 1; fi
+[[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
+printf '%s\n' 'PASS: exact-object grants, no overwrite, ownership-bound cleanup and complete empty-bucket census'

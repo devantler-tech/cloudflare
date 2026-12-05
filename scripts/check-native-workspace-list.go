@@ -17,6 +17,7 @@ func emptyWorkspaceListing(raw []byte, bucket, prefix string) bool {
 		Names          []string   `xml:"Name"`
 		Prefixes       []string   `xml:"Prefix"`
 		Truncated      []string   `xml:"IsTruncated"`
+		KeyCounts      []string   `xml:"KeyCount"`
 		Contents       []struct{} `xml:"Contents"`
 		CommonPrefixes []struct{} `xml:"CommonPrefixes"`
 		Next           []string   `xml:"NextContinuationToken"`
@@ -26,6 +27,9 @@ func emptyWorkspaceListing(raw []byte, bucket, prefix string) bool {
 		len(listing.Prefixes) != 1 || listing.Prefixes[0] != prefix ||
 		len(listing.Truncated) != 1 || listing.Truncated[0] != "false" ||
 		len(listing.Contents) != 0 || len(listing.CommonPrefixes) != 0 || len(listing.Next) != 0 {
+		return false
+	}
+	if prefix == "" && (len(listing.KeyCounts) != 1 || listing.KeyCounts[0] != "0") {
 		return false
 	}
 	for {
