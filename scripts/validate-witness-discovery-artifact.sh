@@ -17,7 +17,7 @@ file=${2:-}
 [[ -f $file && -s $file && ! -L $file && $(wc -c < "$file") -le 32768 ]] || refuse
 state_unique_json "$file" || refuse
 
-jq -ce --arg issuer "$issuer" '
+canonical=$(jq -ce --arg issuer "$issuer" '
   def base64url: type=="string" and test("\\A[A-Za-z0-9_-]+\\z");
   def valid_coordinates($size): all(.x,.y; base64url and length==$size);
   def valid_key:
@@ -38,4 +38,7 @@ jq -ce --arg issuer "$issuer" '
     and (.jwks|keys)==["keys"]
     and (.jwks.keys|type=="array" and length>0 and length<=100 and all(.[]; valid_key)
       and (map(.kid)|unique|length)==length)
-  )' "$file" 2>/dev/null || refuse
+  )' "$file" 2>/dev/null) || refuse
+printf '%s\n' "$canonical" |
+  GOWORK=off GOTOOLCHAIN=local GOPROXY=off go run "$root/scripts/check-witness-public-keys.go" || refuse
+printf '%s\n' "$canonical"

@@ -77,7 +77,11 @@ retire_drift='
   .resource_drift = [(.resource_changes[1] | .change |= {actions, before:.after, after:.before})]
 '
 plan retire | jq "$retire_drift" | check retire
-reject publish "$retire_drift" 'drift during publication'
+public_drift=$(plan retire | jq -c "$retire_drift | .resource_drift")
+if plan publish | jq --argjson drift "$public_drift" '.resource_drift=$drift' | check publish; then
+  echo 'The witness plan guard accepted private-to-public drift during publication.' >&2
+  exit 1
+fi
 reject retire "$retire_drift | .resource_drift += [.resource_drift[0]]" 'duplicate domain drift'
 reject retire "$retire_drift | .resource_drift[0].address = \"cloudflare_zone.primary\"" 'drift in another resource'
 reject retire "$retire_drift | .resource_drift[0].change.after.domain = \"other.invalid\"" 'a drifted origin identity'

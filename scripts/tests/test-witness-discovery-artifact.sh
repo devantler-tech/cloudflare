@@ -6,14 +6,11 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 issuer=https://pub-0123456789abcdef0123456789abcdef.r2.dev
 
-jq -cn --arg issuer "$issuer" '
+jq -cn --arg issuer "$issuer" --slurpfile keys "$root/scripts/tests/fixtures/witness-public-keys.json" '
   {discovery:{issuer:$issuer,jwks_uri:($issuer+"/keys"),authorization_endpoint:"",
     response_types_supported:["id_token"],subject_types_supported:["public"],
     id_token_signing_alg_values_supported:["RS256","ES256","ES384"]},
-   jwks:{keys:[
-     {kty:"EC",crv:"P-256",kid:"one",x:("a"*43),y:("b"*43)},
-     {kty:"EC",crv:"P-384",kid:"two",x:("a"*64),y:("b"*64)},
-     {kty:"RSA",kid:"three",e:"AQAB",n:("a"*342)}]}}' > "$scratch/valid.json"
+   jwks:{keys:$keys[0]}}' > "$scratch/valid.json"
 
 validate() {
   bash "$root/scripts/validate-witness-discovery-artifact.sh" "$issuer" "$1" > "$scratch/out" 2> "$scratch/error"
@@ -33,6 +30,9 @@ for change in '.discovery.jwks_uri="https://elsewhere.invalid/keys"' \
   '.discovery.extra="fixture"' '.discovery.authorization_endpoint="/authorize"' \
   '.jwks.keys[0].d="fixture"' '.jwks.keys[0].k="fixture"' \
   '.jwks.keys[0].x="short"' '.jwks.keys[0].crv="P-128"' \
+  '.jwks.keys[0].x=(.jwks.keys[0].x[0:-1]+"Z")' \
+  '.jwks.keys[0] |= (.x=("A"*43) | .y=("A"*43))' \
+  '.jwks.keys[2].n=("A"*342)' \
   '.jwks.keys[2].p="fixture"' '.jwks.keys[2].n="not_base64url!"' \
   '.jwks.keys[1].kid=.jwks.keys[0].kid' '.jwks.keys=[]' '.extra="fixture"'; do
   jq -c "$change" "$scratch/valid.json" > "$scratch/invalid.json"

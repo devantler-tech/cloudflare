@@ -141,9 +141,10 @@ read_state() {
   portal_journal_get_state_object "$account" "$scratch/session.json" "$1" &&
     require_backend_matches_object "$1"
 }
+managed_path=r2/buckets/world-at-ruin-witness-discovery/domains/managed
 domain_visibility() {
   local file="$scratch/domain.json" state origin
-  [[ $(request GET r2/buckets/world-at-ruin-witness-discovery/domains/managed "$file") == 200 ]] || return 1
+  [[ $(request GET "$managed_path" "$file") == 200 ]] || return 1
   for state in private public; do
     if origin=$(witness_trial_managed_issuer "$state" "$file"); then
       [[ $origin == "$issuer" ]] || return 1
@@ -158,15 +159,26 @@ matches_checkpoint() {
     $state.fingerprint==$checkpoint[0].fingerprint and $state.serial>=$checkpoint[0].serial
   ' >/dev/null
 }
+require_current_write_context() {
+  stage='source-current'
+  new_session || stop
+  source_is_current || stop
+  unset GH_TOKEN GITHUB_TOKEN
+  stage='state-current'
+  read_state "$scratch/current.json" || stop
+  cmp -s "$before" "$scratch/current.json" || stop
+  [[ $(domain_visibility) == "$live" ]] || stop
+}
 
 stage=baseline
 before="$scratch/before.json"
 read_state "$before" || stop
 metadata=$(witness_trial_state_metadata "$root" "$account" "$issuer" "$before") || stop
+stored=$(jq -er .visibility <<<"$metadata") || stop
 live=$(domain_visibility) || stop
 if [[ $phase == checkpoint || $phase == publish ]]; then
   portal_journal_state "$root" "$before" || stop
-  [[ $live == private && $(jq -er .visibility <<<"$metadata") == private ]] || stop
+  [[ $live == private && $stored == private ]] || stop
 fi
 if [[ $phase == checkpoint ]]; then
   capture "$before" "$private" before || stop
@@ -189,7 +201,23 @@ else
 fi
 witness_trial_configuration "$operation" "$private" > "$desired" || stop
 
-if [[ $live != "$target" ]]; then
+apply_rc=0
+if [[ $operation == retire && $stored == private && $live == public ]]; then
+  # The pinned provider's read leaves managed URL visibility unchanged in
+  # native state. A publication lost before its state write gives no diff.
+  # All protected writers share the workflow concurrency group.
+  stage='private-plan'
+  portal_journal_state "$root" "$before" || stop
+  tf provider plan -input=false -lock-timeout=0s -detailed-exitcode -no-color >/dev/null 2>&1 || stop
+  require_current_write_context
+
+  stage='retire-unsaved-publication'
+  [[ $(request PUT "$managed_path" "$scratch/private-domain.json" \
+    --header 'Content-Type: application/json' --data-binary '{"enabled":false}') == 200 ]] || stop
+  [[ $(witness_trial_managed_issuer private "$scratch/private-domain.json") == "$issuer" ]] || stop
+  read_state "$scratch/current.json" || stop
+  cmp -s "$before" "$scratch/current.json" || stop
+elif [[ $stored != "$target" ]]; then
   stage=plan
   tf provider plan -input=false -lock-timeout=0s -no-color -out=witness.tfplan >/dev/null 2>&1 || stop
   tf state show -json witness.tfplan > "$scratch/plan.json" 2>/dev/null || stop
@@ -198,23 +226,13 @@ if [[ $live != "$target" ]]; then
   jq -se --arg account "$account" --arg operation "$operation" \
     -f "$root/scripts/check-witness-discovery-plan.jq" "$scratch/plan.json" >/dev/null 2>&1 || stop
 
-  stage='source-current'
-  new_session || stop
-  source_is_current || stop
-  unset GH_TOKEN GITHUB_TOKEN
-  stage='state-current'
-  read_state "$scratch/current.json" || stop
-  cmp -s "$before" "$scratch/current.json" || stop
-  [[ $(domain_visibility) == "$live" ]] || stop
+  require_current_write_context
   stage=apply
-  apply_rc=0
   native provider timeout --foreground -s INT 240 tofu -chdir="$scratch/work" apply \
     -input=false -lock-timeout=0s -no-color witness.tfplan >/dev/null 2>&1 || apply_rc=$?
   if [[ -f $scratch/work/errored.tfstate ]]; then
     capture "$scratch/work/errored.tfstate" "$desired" unsaved || stop
   fi
-else
-  apply_rc=0
 fi
 
 stage='result-state'

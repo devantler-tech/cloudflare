@@ -546,19 +546,49 @@ and its authenticated state.
 
 Dispatch **Custody witness discovery trial** with mode `trial`,
 `RUN_WITNESS_DISCOVERY` and the custody run ID. The workflow builds the public
-bundle in an isolated fixture, records a private checkpoint and verifies the
-two staged objects while the bucket is private. It briefly enables the registered
-development URL and checks unauthenticated HTTPS, JSON media types and exact
-bytes. It restores the private URL, removes the trial-owned objects, verifies
-the empty bucket and checks that both public paths are unreachable.
+bundle on a separate credential-free runner. The protected runner revalidates
+the public bundle, records a private checkpoint and verifies the two staged
+objects while the bucket is private. It briefly enables the registered development
+URL and checks unauthenticated HTTPS, JSON media types and exact bytes. It
+restores the private URL, removes the trial-owned objects, verifies the empty
+bucket and checks that both public paths are unreachable.
 
-For an interrupted run, dispatch mode `recover` with
+After a successful run, use the independently held recovery identity to
+authenticate the `witness-retire/after` state and configuration package in
+`encrypted-witness-discovery-state`. Retain that private generation in
+`recovery/backend-source/` through a signed pull request and update the
+private configuration input from the authenticated pair before another
+protected apply.
+
+If a failed run has no `witness-private-checkpoint` receipt, inspect the
+failure before dispatching again. The staging step requires successful receipt
+upload, so the recovery dispatch has no checkpoint to authenticate in this case.
+
+For an interrupted run with the receipt, dispatch mode `recover` with
 `RECOVER_WITNESS_DISCOVERY`, the current custody run ID and the failed or
 cancelled trial run ID. The workflow uses that run's protected checkpoint to
 verify that only the managed URL could have changed, then retires it and cleans
-up the objects owned by that run. Use the resulting encrypted captures for
-independent authentication and retain the verified private state generation
-before the next protected apply.
+up the objects owned by that run. If retirement took effect before its state
+write, the workflow reapplies the same private setting and saves it through
+OpenTofu. If publication took effect before its state write, the authenticated
+state is already private. The workflow requires a zero-change locked plan and
+disables only the checkpointed development URL in the Cloudflare API. It then
+verifies that the native state is unchanged and the URL is private. Use the
+resulting encrypted captures for independent authentication and retain the
+verified private state generation before the next protected apply.
+
+If a protected state step fails, the workflow reports the stage without
+printing sensitive diagnostics. In private scratch, initialize the production
+workspace from the verified configuration and scoped backend session. Run
+`tofu plan -input=false -lock-timeout=0s` there and keep its output private.
+For a lock error, use the diagnostic's lock ID and backend path to correlate
+the lock with the original protected run. Confirm that its hosted runner has ended,
+that no other workflow in the protected concurrency group is active or queued,
+and that no other authorized writer holds the lock. If any of those checks
+cannot be confirmed, leave the lock in place. For a confirmed orphan, the
+maintainer runs `tofu force-unlock LOCK_ID` from that workspace for the exact ID,
+then verifies the lock cleared before dispatching recovery. Leave locking
+enabled throughout recovery and continue to protect the state object.
 
 ## Recovery
 

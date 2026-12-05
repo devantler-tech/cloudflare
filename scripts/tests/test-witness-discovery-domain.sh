@@ -49,7 +49,16 @@ require_backend_matches_object() {
   cmp -s "$FIXTURE_DIR/live.json" "$1"
 }
 request() {
-  [[ $1 == GET && $2 == r2/buckets/world-at-ruin-witness-discovery/domains/managed ]] || return 1
+  [[ $2 == r2/buckets/world-at-ruin-witness-discovery/domains/managed ]] || return 1
+  case $1 in
+    PUT)
+      [[ $# == 7 && $4 == --header && $5 == 'Content-Type: application/json' &&
+        $6 == --data-binary && $7 == '{"enabled":false}' ]] || return 1
+      printf 'false\n' > "$FIXTURE_DIR/visible"
+      printf 'false\n' >> "$FIXTURE_DIR/compensations" ;;
+    GET) [[ $# == 3 ]] || return 1 ;;
+    *) return 1 ;;
+  esac
   jq -n --arg domain "${FIXTURE_ISSUER#https://}" --argjson enabled "$(cat "$FIXTURE_DIR/visible")" '
     {success:true,result:{domain:$domain,enabled:$enabled}}
   ' > "$3"
@@ -64,10 +73,11 @@ tf() {
   local target
   case "$1 $2" in
     'provider plan')
+      [[ $FIXTURE_MODE != orphaned-lock ]] || return 1
       if [[ " $* " == *' -out=witness.tfplan '* ]]; then
+        # Cloudflare 5.29.0's managed-domain Read does not refresh enabled.
         jq -n --arg account "$account" --arg bucket world-at-ruin-witness-discovery \
-          --argjson visible "$(cat "$FIXTURE_DIR/visible")" --slurpfile state "$FIXTURE_DIR/live.json" \
-          --slurpfile desired "$desired" '
+          --slurpfile state "$FIXTURE_DIR/live.json" --slurpfile desired "$desired" '
           def resource($type; $name; $change):
             {address:($type+"."+$name+"["+($bucket|@json)+"]"),mode:"managed",
              provider_name:"registry.opentofu.org/cloudflare/cloudflare",type:$type,change:$change};
@@ -80,8 +90,8 @@ tf() {
              resource_changes:[
                resource("cloudflare_r2_bucket";"buckets";{actions:["no-op"],before:$storage,after:$storage}),
                resource("cloudflare_r2_managed_domain";"witness_discovery";
-                 {actions:["update"],before:($domain+{enabled:$visible}),after:($domain+{enabled:$target})})]}
-          | if $stored!=$visible then .resource_drift=[.resource_changes[1]|.change|={actions,before:(.before+{enabled:$stored}),after:.before}] else . end
+                 {actions:(if $stored==$target then ["no-op"] else ["update"] end),
+                  before:($domain+{enabled:$stored}),after:($domain+{enabled:$target})})]}
         ' > "$scratch/fixture-plan.json"
         if [[ $FIXTURE_MODE == foreign-plan ]]; then
           jq '.resource_changes += [{address:"cloudflare_zone.primary",change:{actions:["delete"]}}]' \
@@ -90,7 +100,7 @@ tf() {
         fi
       else
         target=$(jq -er '(.r2_buckets["world-at-ruin-witness-discovery"].witness_discovery_public // false) | tostring' "$desired")
-        [[ $(cat "$FIXTURE_DIR/visible") == "$target" ]]
+        [[ $(jq -er '.resources[1].instances[0].attributes.enabled|tostring' "$FIXTURE_DIR/live.json") == "$target" ]]
       fi ;;
     'state show') cat "$scratch/fixture-plan.json" ;;
     *) return 1 ;;
@@ -102,7 +112,8 @@ native() {
   target=$(jq -er '.resource_changes[1].change.after.enabled|tostring' "$scratch/fixture-plan.json") || return 1
   printf '%s\n' "$target" >> "$FIXTURE_DIR/applies"
   printf '%s\n' "$target" > "$FIXTURE_DIR/visible"
-  if [[ $FIXTURE_MODE == lost-state && $target == true ]]; then return 2; fi
+  if [[ ($FIXTURE_MODE == lost-public-state && $target == true) ||
+    ($FIXTURE_MODE == lost-private-state && $target == false) ]]; then return 2; fi
   jq --argjson enable "$target" '.serial+=1|.resources[1].instances[0].attributes.enabled=$enable' \
     "$FIXTURE_DIR/live.json" > "$FIXTURE_DIR/next.json"
   mv "$FIXTURE_DIR/next.json" "$FIXTURE_DIR/live.json"
@@ -187,10 +198,23 @@ require_success retire confirmed-private
 [[ $(cat "$fixture/applies") == $'true\nfalse' ]]
 
 cp "$fixture/baseline.json" "$fixture/live.json"
-if execute publish interrupted lost-state; then exit 1; fi
+if execute publish interrupted lost-public-state; then exit 1; fi
 [[ $(cat "$fixture/visible") == true ]] && cmp -s "$fixture/live.json" "$fixture/baseline.json"
+if execute recover locked orphaned-lock; then exit 1; fi
+[[ $(cat "$fixture/visible") == true && ! -e $fixture/compensations ]]
 require_success recover recovered
-[[ $(cat "$fixture/visible") == false && $(cat "$fixture/applies") == $'true\nfalse\ntrue\nfalse' ]]
+[[ $(cat "$fixture/visible") == false && $(cat "$fixture/applies") == $'true\nfalse\ntrue' &&
+  $(cat "$fixture/compensations") == false ]]
+cmp -s "$fixture/live.json" "$fixture/baseline.json"
 jq -e --arg issuer "$issuer" '.issuer==$issuer and .stamp=="123456790.1"' "$fixture/recovered/recovery-context.json" >/dev/null
 [[ -f $fixture/recovered/after/state.json.age ]]
-echo 'PASS: protected witness checkpoint, guarded publication, idempotent retirement and recovery after a lost state write'
+
+require_success publish exposed-again
+if execute retire interrupted-retirement lost-private-state; then exit 1; fi
+[[ $(cat "$fixture/visible") == false ]]
+jq -e '.resources[1].instances[0].attributes.enabled==true' "$fixture/live.json" >/dev/null
+require_success recover recovered-private
+jq -e '.resources[1].instances[0].attributes.enabled==false' "$fixture/live.json" >/dev/null
+[[ $(cat "$fixture/applies") == $'true\nfalse\ntrue\ntrue\nfalse\nfalse' && $(cat "$fixture/compensations") == false ]]
+[[ -f $fixture/recovered-private/after/state.json.age ]]
+echo 'PASS: protected witness checkpoint, retirement and recovery after lost publication or retirement state'

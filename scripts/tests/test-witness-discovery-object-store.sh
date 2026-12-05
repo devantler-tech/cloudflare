@@ -6,11 +6,11 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 issuer=https://pub-0123456789abcdef0123456789abcdef.r2.dev
 mkdir "$scratch/bin"
-jq -cn --arg issuer "$issuer" '
+jq -cn --arg issuer "$issuer" --slurpfile keys "$root/scripts/tests/fixtures/witness-public-keys.json" '
   {discovery:{issuer:$issuer,jwks_uri:($issuer+"/keys"),authorization_endpoint:"",
     response_types_supported:["id_token"],subject_types_supported:["public"],
     id_token_signing_alg_values_supported:["RS256","ES256","ES384"]},
-   jwks:{keys:[{kty:"EC",crv:"P-256",kid:"one",x:("a"*43),y:("b"*43)}]}}' > "$scratch/valid.json"
+   jwks:{keys:[$keys[0][0]]}}' > "$scratch/valid.json"
 
 cat > "$scratch/bin/curl" <<'CURL'
 #!/usr/bin/env bash
