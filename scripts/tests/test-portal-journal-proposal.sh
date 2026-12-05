@@ -20,25 +20,37 @@ JSON
 bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/root" "$scratch/state.json" "$scratch/configuration.json" \
   "$scratch/root/recovery/backend-source" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 123456789 2026-11-02T12:00:00Z >/dev/null
 
-portal_journal_configuration "$scratch/root" "$scratch/configuration.json" fixture-portal-journal >"$scratch/desired.json"
+portal_journal_configuration "$scratch/root" "$scratch/configuration.json" fixture-portal-journal portal-journal >"$scratch/desired.json"
 jq -e --slurpfile original "$scratch/configuration.json" '
   .r2_buckets["fixture-portal-journal"] == {
     jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true
   }
   and (del(.r2_buckets["fixture-portal-journal"]) == $original[0])
 ' "$scratch/desired.json" >/dev/null
+portal_journal_configuration "$scratch/root" "$scratch/configuration.json" platform-recovery platform-recovery >"$scratch/desired-recovery.json"
+jq -e --slurpfile original "$scratch/configuration.json" '
+  .r2_buckets["platform-recovery"] == {jurisdiction:"default",storage_class:"Standard"}
+  and (del(.r2_buckets["platform-recovery"]) == $original[0])
+' "$scratch/desired-recovery.json" >/dev/null
 
 reject_configuration() {
-  if portal_journal_configuration "$scratch/root" "$1" "$2" >"$scratch/unexpected.json"; then
+  if portal_journal_configuration "$scratch/root" "$1" "$2" "$4" >"$scratch/unexpected.json"; then
     printf 'FAIL: admitted %s\n' "$3" >&2
     exit 1
   fi
   [[ ! -s "$scratch/unexpected.json" ]]
 }
-reject_configuration "$scratch/configuration.json" cloudflare-bootstrap-state 'the existing state bucket'
-reject_configuration "$scratch/configuration.json" 'outside/path' 'an invalid bucket name'
+reject_configuration "$scratch/configuration.json" cloudflare-bootstrap-state 'the existing state bucket' portal-journal
+reject_configuration "$scratch/configuration.json" 'outside/path' 'an invalid bucket name' portal-journal
+reject_configuration "$scratch/configuration.json" fixture-portal-journal 'a bucket without a reviewed profile' ''
+reject_configuration "$scratch/configuration.json" fixture-portal-journal 'an unknown profile' archive
+reject_configuration "$scratch/configuration.json" other-recovery 'a renamed platform recovery bucket' platform-recovery
+reject_configuration "$scratch/configuration.json" platform-recovery 'the platform recovery name as the journal' portal-journal
+reject_configuration "$scratch/configuration.json" cloudflare-bootstrap-state 'the state bucket as platform recovery' platform-recovery
+jq '.r2_buckets["platform-recovery"]={}' "$scratch/configuration.json" >"$scratch/declared-recovery.json"
+reject_configuration "$scratch/declared-recovery.json" platform-recovery 'an already declared platform recovery bucket' platform-recovery
 jq '.account_id="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' "$scratch/configuration.json" >"$scratch/wrong-account.json"
-reject_configuration "$scratch/wrong-account.json" fixture-portal-journal 'an unrelated account configuration'
+reject_configuration "$scratch/wrong-account.json" fixture-portal-journal 'an unrelated account configuration' portal-journal
 
 portal_journal_state "$scratch/root" "$scratch/state.json"
 jq '.serial+=1' "$scratch/state.json" >"$scratch/newer-state.json"
@@ -130,6 +142,12 @@ case "$method $url" in
       printf 404
     fi
     ;;
+  "GET $prefix/r2/buckets/platform-recovery")
+    # A default-jurisdiction bucket is addressed without a jurisdiction header.
+    [[ -z $header ]]
+    printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+    printf 404
+    ;;
   "GET $prefix/tokens/verify")
     printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"$output"
     printf 200
@@ -203,15 +221,22 @@ case "${dir##*/} $*" in
     ;;
   'work show -json portal-journal.tfplan')
     [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
-    jq -n --slurpfile config "$dir/production.auto.tfvars.json" --arg scenario "$(cat "$base/scenario")" '
-      def change($kind; $name; $item):
-        {address:($kind+"."+$name+"[\"fixture-portal-journal\"]"),type:$kind,mode:"managed",
+    jq -n --slurpfile config "$dir/production.auto.tfvars.json" --arg scenario "$(cat "$base/scenario")" \
+      --arg profile "$(cat "$base/profile")" '
+      (if $profile=="platform-recovery" then "platform-recovery" else "fixture-portal-journal" end) as $bucket
+      | (if $profile=="platform-recovery" then "default" else "eu" end) as $jurisdiction
+      | def change($kind; $name; $item):
+        {address:($kind+"."+$name+"["+($bucket|@json)+"]"),type:$kind,mode:"managed",
           provider_name:"registry.opentofu.org/cloudflare/cloudflare",
-          change:{actions:["create"],before:null,after:($item+{account_id:("a"*32),jurisdiction:"eu"})}};
-      {format_version:"1.2",errored:false,variables:($config[0]|map_values({value:.})),resource_changes:[
-        change("cloudflare_r2_bucket";"buckets";{name:"fixture-portal-journal"}),
-        change("cloudflare_r2_bucket_lock";"retention";{bucket_name:"fixture-portal-journal",
-          rules:[{id:"account-removal-retention",prefix:"",enabled:true,condition:{type:"Age",max_age_seconds:2592000}}]})]}
+          change:{actions:["create"],before:null,after:($item+{account_id:("a"*32),jurisdiction:$jurisdiction})}};
+      {format_version:"1.2",errored:false,variables:($config[0]|map_values({value:.})),resource_changes:(
+        if $profile=="platform-recovery" then
+          [change("cloudflare_r2_bucket";"buckets";{name:$bucket,storage_class:"Standard"})]
+        else
+          [change("cloudflare_r2_bucket";"buckets";{name:$bucket}),
+           change("cloudflare_r2_bucket_lock";"retention";{bucket_name:$bucket,
+             rules:[{id:"account-removal-retention",prefix:"",enabled:true,condition:{type:"Age",max_age_seconds:2592000}}]})]
+        end)}
       | if $scenario=="unrelated-plan" then .resource_changes += [{address:"cloudflare_dns_record.unrelated",change:{actions:["update"]}}] else . end'
     ;;
   *) exit 32 ;;
@@ -220,14 +245,15 @@ SH
 chmod +x "$scratch/bin/"*
 
 run_proposal() {
-  local scenario=$1
+  local scenario=$1 profile=${2:-portal-journal}
   printf '%s\n' "$scenario" >"$scratch/scenario"
+  printf '%s\n' "$profile" >"$scratch/profile"
   : >"$scratch/tofu-calls"
   : >"$scratch/state-calls"
   "${dispatch[@]}" PATH="$scratch/bin:$PATH" TF_CLI_ARGS_plan='-target=ignored' \
     CLOUDFLARE_API_TOKEN=synthetic-cloudflare-plan-token \
     CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$scratch/configuration.json")" \
-    CLOUDFLARE_PORTAL_JOURNAL_BUCKET=fixture-portal-journal \
+    CLOUDFLARE_PORTAL_JOURNAL_BUCKET=fixture-portal-journal R2_BUCKET_PROFILE="$profile" \
     OUTPUT_DIR="$scratch/result-$scenario" DIAGNOSTIC_OUTPUT_DIR="$scratch/conflict-$scenario" \
     bash "$planner" "$scratch/root" >"$scratch/run.out" 2>&1
 }
@@ -243,7 +269,7 @@ grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=ENCRYPTED provider_writes=0' "$scratch/
 age -d -i "$scratch/identity" "$scratch/result-accepted/configuration.json.age" >"$scratch/recovered-configuration.json"
 cmp "$scratch/desired.json" "$scratch/recovered-configuration.json"
 age -d -i "$scratch/identity" "$scratch/result-accepted/plan.json.age" >"$scratch/recovered-plan.json"
-jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-portal-journal \
+jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-portal-journal --arg profile portal-journal \
   -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/recovered-plan.json" >/dev/null
 jq -e --arg state "$(state_hash "$scratch/state.json")" --arg plan "$(state_hash "$scratch/recovered-plan.json")" \
   --arg cfg "$(state_hash "$scratch/recovered-configuration.json")" \
@@ -260,6 +286,26 @@ if ! run_proposal raw-custody; then
 fi
 jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
   "$scratch/result-raw-custody/manifest.json" >/dev/null
+
+# The platform recovery bucket: one default-jurisdiction bucket, no lock. The
+# private journal name input is ignored for this profile.
+if ! run_proposal recovery-bucket platform-recovery; then
+  cat "$scratch/run.out" >&2
+  exit 1
+fi
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=ENCRYPTED provider_writes=0' "$scratch/run.out"
+age -d -i "$scratch/identity" "$scratch/result-recovery-bucket/configuration.json.age" | cmp -s "$scratch/desired-recovery.json" -
+age -d -i "$scratch/identity" "$scratch/result-recovery-bucket/plan.json.age" >"$scratch/recovered-recovery-plan.json"
+jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket platform-recovery --arg profile platform-recovery \
+  -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/recovered-recovery-plan.json" >/dev/null
+jq -e '.resourceCreates==1 and .resourceUpdates==0 and .resourceDeletes==0' \
+  "$scratch/result-recovery-bucket/manifest.json" >/dev/null
+if run_proposal unknown-profile archive; then
+  printf '%s\n' 'FAIL: planner accepted a bucket without a reviewed profile' >&2
+  exit 1
+fi
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=configuration' "$scratch/run.out"
+[[ ! -s "$scratch/tofu-calls" && ! -e "$scratch/result-unknown-profile" ]]
 
 for scenario in occupied unavailable-state duplicate-state new-generation other-content serializer-drift unstable-conflict unrelated-plan changed-state; do
   if run_proposal "$scenario"; then

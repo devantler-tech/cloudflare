@@ -25,21 +25,35 @@ backend_configuration() {
   retained_backend_configuration "$1" "$2" &&
     jq -e '(.r2_buckets|keys)==["cloudflare-bootstrap-state"]' "$2" >/dev/null 2>&1
 }
-# The live DNS workflow may read a retained configuration after journal
-# provisioning. Its separate plan guard still limits writes to DNS resources.
-backend_live_configuration() {
-  retained_backend_configuration "$1" "$2" || return 1
+# The buckets a configuration may hold beside the state bucket: the reviewed
+# additions only. At most one EU account-removal journal with its 30-day lock
+# and no object expiration, and at most the platform recovery bucket in the
+# default jurisdiction, Standard class, with no lock, location hint or
+# lifecycle rule. Nothing else.
+reviewed_buckets() {
   jq -e '
-    (.r2_buckets|keys) as $buckets |
-    if $buckets==["cloudflare-bootstrap-state"] then true
-    elif ($buckets|length)==2 and (.r2_buckets|has("cloudflare-bootstrap-state")) then
-      (($buckets-["cloudflare-bootstrap-state"])[0]) as $journal |
-      ($journal|test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z")) and
-      (.r2_buckets[$journal]|.jurisdiction=="eu" and .account_removal_journal==true and .retention_lock_days==30) and
-      (.r2_lifecycle_rules[$journal]|
-        .==null or (type=="array" and all(.[]; .enabled==false or .delete_objects_after_days==null)))
-    else false end
-  ' "$2" >/dev/null 2>&1
+    . as $c
+    | ($c.r2_buckets|keys) as $buckets
+    | ($buckets-["cloudflare-bootstrap-state","platform-recovery"]) as $journals
+    | ($c.r2_buckets|has("cloudflare-bootstrap-state"))
+    and ($journals|length)<=1
+    and all($journals[]; . as $name
+      | ($name|test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z"))
+      and ($c.r2_buckets[$name]|.jurisdiction=="eu" and .account_removal_journal==true and .retention_lock_days==30)
+      and ($c.r2_lifecycle_rules[$name]|
+        .==null or (type=="array" and all(.[]; .enabled==false or .delete_objects_after_days==null))))
+    and (($c.r2_buckets|has("platform-recovery")|not) or (
+      ($c.r2_buckets["platform-recovery"]|
+        .jurisdiction=="default" and (.storage_class//"Standard")=="Standard" and .location==null
+        and .retention_lock_days==null and (.account_removal_journal//false)==false)
+      and $c.r2_lifecycle_rules["platform-recovery"]==null))
+  ' "$1" >/dev/null 2>&1
+}
+# The live DNS workflow and the reviewed bucket additions may read a retained
+# configuration after additions are provisioned. The DNS plan guard still
+# limits its writes to DNS resources; an addition's plan guard to its bucket.
+backend_live_configuration() {
+  retained_backend_configuration "$1" "$2" && reviewed_buckets "$2"
 }
 # Decode one captured state through stdin. Base64 avoids transport trimming;
 # the registered full byte digest remains mandatory before producing a file.

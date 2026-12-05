@@ -480,26 +480,40 @@ edited to since, so retain that one even after a hand edit. The one exception is
 `errored.tfstate` in its evidence: OpenTofu could not save to R2 then, so compare both
 with the live zone and retain the one that matches.
 
-## Provision the portal account-removal journal
+## Provision a reviewed bucket addition
+
+The portal journal workflows add one reviewed R2 bucket at a time. Choose the
+same `bucket` input in the plan and the apply: `portal-journal` (the private EU
+journal with its 30-day lock) or `platform-recovery` (the platform's separate
+bucket for recovery data, in the default jurisdiction with automatic location,
+Standard class, no retention lock and no lifecycle rule). Additions run one
+after another: each apply advances the state, so retain its result before the
+next plan.
 
 Run **Check portal journal recovery custody** with `CHECK_PORTAL_JOURNAL_CUSTODY`
 at the signed main revision that will execute the apply. This checkpoints the
 repository's encrypted recovery package and requires no provider credentials.
 It does not replace independent authentication of a new recovery package.
 
-Run **Portal journal plan** with `PLAN_PORTAL_JOURNAL` at the signed main
-revision that will execute the apply. A successful first attempt must produce
-`encrypted-portal-journal-plan` with exactly two creates and zero updates and
+Run **Portal journal plan** with the chosen `bucket` and `PLAN_PORTAL_JOURNAL`
+at the signed main revision that will execute the apply. A successful first
+attempt must produce `encrypted-portal-journal-plan` with exactly two creates
+for the journal, or one for the platform recovery bucket, and zero updates and
 deletes. Record the SHA-256 of that artifact's `manifest.json` after download.
-Keep the privately configured bucket name out of operational output.
+Keep the privately configured journal name out of operational output.
 
 Dispatch **Provision the protected portal journal** from the same signed main
-revision with the custody run ID, plan run ID, manifest SHA-256 and
-`APPLY_PORTAL_JOURNAL`.
+revision with the same `bucket`, the custody run ID, plan run ID, manifest
+SHA-256 and `APPLY_PORTAL_JOURNAL`. A proposal for one profile cannot be
+applied as another: the apply derives its desired configuration from the
+chosen profile and requires the proposal's digest.
 The workflow independently checks the retained state, regenerates the scoped
 plan and applies the saved native plan under the remote state lock. The fresh
-runner pulls the resulting state, checks the EU bucket, 30-day lock and lack of
-object expiration, and requires a clean provider plan.
+runner pulls the resulting state, reads the bucket back from Cloudflare and
+requires a clean provider plan. For the journal it checks the EU bucket,
+30-day lock and lack of object expiration; for the platform recovery bucket it
+checks the default jurisdiction, Standard class, no retention lock and lack of
+object expiration.
 
 Independently authenticate the `after` and `recovered` state packages before
 retaining the new generation in `recovery/backend-source/` through a signed
@@ -510,7 +524,10 @@ the provider result before another apply. Do not retry an uncertain create.
 
 Storage provisioning alone does not activate customer removal. The portal and
 recovery jobs require separate bucket-scoped credentials and a successful
-fictional deletion and restore test against the registered journal.
+fictional deletion and restore test against the registered journal. The
+platform recovery bucket's own bucket-scoped credential is created by the
+maintainer, outside this repository; no workflow here creates or hands over a
+bucket credential.
 
 ## Recovery
 

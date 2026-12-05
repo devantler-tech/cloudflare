@@ -31,15 +31,28 @@ the supported backup window. Recovery controls determine when account records
 can be cleaned up. The journal accepts rules for abandoned uploads and rejects
 automatic object expiration.
 
-The portal journal plan check reads one full saved plan and binds it to the
-reviewed account and bucket. It permits creation of that bucket and its lock,
-and accepts an unchanged plan after provisioning. Run the check against private
-plan JSON with `jq -se --arg account "$account_id" --arg bucket "$bucket_name" -f scripts/check-portal-journal-plan.jq "$plan_file"`.
-The protected workflow owns plan generation, state custody and apply.
+## Reviewed bucket additions
+
+A new R2 bucket is added through the protected portal journal workflows. Each
+addition has a fixed, reviewed profile, chosen with the workflows' `bucket`
+input:
+
+| Profile | Bucket | Settings |
+|---|---|---|
+| `portal-journal` | the private name in `CLOUDFLARE_PORTAL_JOURNAL_BUCKET` | EU jurisdiction, Standard class, 30-day retention lock |
+| `platform-recovery` | `platform-recovery` | default jurisdiction, automatic location, Standard class, no retention lock and no lifecycle rule, so its owners can delete their own expired data |
+
+The plan check reads one full saved plan and binds it to the reviewed account,
+bucket and profile. It permits creation of that bucket (and, for the journal,
+its lock), and accepts an unchanged plan after provisioning. Run the check
+against private plan JSON with `jq -se --arg account "$account_id" --arg bucket "$bucket_name" --arg profile "$profile" -f scripts/check-portal-journal-plan.jq "$plan_file"`.
+The protected workflow owns plan generation, state custody and apply. Every
+bucket keeps `prevent_destroy`.
 
 The **Portal journal plan** workflow accepts `PLAN_PORTAL_JOURNAL` from the
-confirmed maintainer on `main`. Set `CLOUDFLARE_PORTAL_JOURNAL_BUCKET` to the
-approved private bucket name. The workflow reads the authoritative state
+confirmed maintainer on `main`. For the journal, set
+`CLOUDFLARE_PORTAL_JOURNAL_BUCKET` to the approved private bucket name; the
+platform recovery profile needs no private name. The workflow reads the authoritative state
 through a short-lived read-only session, checks its retained digest and plans
 against a local copy. It checks the source state again before handing over the
 encrypted proposed variables, plan and digest manifest for review.
