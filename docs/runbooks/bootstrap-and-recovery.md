@@ -484,9 +484,10 @@ with the live zone and retain the one that matches.
 
 The portal journal workflows add one reviewed R2 bucket at a time. Choose the
 same `bucket` input in the plan and the apply: `portal-journal` (the private EU
-journal with its 30-day lock) or `platform-recovery` (the platform's separate
-bucket for recovery data, in the default jurisdiction with automatic location,
-Standard class, no retention lock and no lifecycle rule). Additions run one
+journal with its 30-day lock), `platform-recovery` (the platform's separate
+bucket for recovery data), or `witness-discovery` (the isolated SPIRE test
+bucket and its disabled development URL). The latter two use the default
+jurisdiction, automatic location and Standard class. Additions run one
 after another: each apply advances the state, so retain its result before the
 next plan.
 
@@ -498,8 +499,9 @@ It does not replace independent authentication of a new recovery package.
 Run **Portal journal plan** with the chosen `bucket` and `PLAN_PORTAL_JOURNAL`
 at the signed main revision that will execute the apply. A successful first
 attempt must produce `encrypted-portal-journal-plan` with exactly two creates
-for the journal, or one for the platform recovery bucket, and zero updates and
-deletes. Record the SHA-256 of that artifact's `manifest.json` after download.
+for the journal or witness, or one for the platform recovery bucket. It allows
+zero updates or deletes. Record the SHA-256 of that artifact's `manifest.json`
+after download.
 Keep the privately configured journal name out of operational output.
 
 Dispatch **Provision the protected portal journal** from the same signed main
@@ -513,7 +515,8 @@ runner pulls the resulting state, reads the bucket back from Cloudflare and
 requires a clean provider plan. For the journal it checks the EU bucket,
 30-day lock and lack of object expiration; for the platform recovery bucket it
 checks the default jurisdiction, Standard class, no retention lock and lack of
-object expiration.
+object expiration. For the witness bucket it also verifies that the dedicated
+development URL is disabled.
 
 Independently authenticate the `after` and `recovered` state packages before
 retaining the new generation in `recovery/backend-source/` through a signed
@@ -528,6 +531,34 @@ fictional deletion and restore test against the registered journal. The
 platform recovery bucket's own bucket-scoped credential is created by the
 maintainer, outside this repository; no workflow here creates or hands over a
 bucket credential.
+
+## Exercise public witness discovery
+
+The trial requires the independently authenticated private witness bucket
+generation and the reviewed World at Ruin fixture pinned by the trial workflow.
+Run **Check portal journal recovery custody** on that signed Cloudflare main
+revision. Configure `CLOUDFLARE_WITNESS_ACCOUNT_ID`,
+`CLOUDFLARE_WITNESS_ACCESS_KEY_ID` and `CLOUDFLARE_WITNESS_DISCOVERY_TOKEN` in the
+approved GitHub secret store for a dedicated bucket-only R2 parent credential.
+The workflow uses it to issue short-lived grants for the two exact objects and
+separate read-only inventory. The managed URL stays under the declarative owner
+and its authenticated state.
+
+Dispatch **Custody witness discovery trial** with mode `trial`,
+`RUN_WITNESS_DISCOVERY` and the custody run ID. The workflow builds the public
+bundle in an isolated fixture, records a private checkpoint and verifies the
+two staged objects while the bucket is private. It briefly enables the registered
+development URL and checks unauthenticated HTTPS, JSON media types and exact
+bytes. It restores the private URL, removes the trial-owned objects, verifies
+the empty bucket and checks that both public paths are unreachable.
+
+For an interrupted run, dispatch mode `recover` with
+`RECOVER_WITNESS_DISCOVERY`, the current custody run ID and the failed or
+cancelled trial run ID. The workflow uses that run's protected checkpoint to
+verify that only the managed URL could have changed, then retires it and cleans
+up the objects owned by that run. Use the resulting encrypted captures for
+independent authentication and retain the verified private state generation
+before the next protected apply.
 
 ## Recovery
 

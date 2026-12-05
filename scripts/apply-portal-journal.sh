@@ -75,99 +75,16 @@ stage=credential
 root_token=${CLOUDFLARE_API_TOKEN:-}
 unset CLOUDFLARE_API_TOKEN
 [[ ${#root_token} -ge 20 && ${#root_token} -le 512 && $root_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop
-request() {
-  local method=$1 path=$2 output=$3
-  shift 3
-  printf 'header = "Authorization: Bearer %s"\n' "$root_token" |
-    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
-      --connect-timeout 10 --max-time 30 --max-filesize 32768 --silent \
-      --request "$method" --output "$output" --write-out '%{http_code}' \
-      --url "https://api.cloudflare.com/client/v4/accounts/$account/$path" "$@" 2>/dev/null
-}
+# shellcheck source=scripts/r2-protected-backend.sh
+source "$root/scripts/r2-protected-backend.sh"
 bucket_request() {
   request GET "r2/buckets/$bucket${1}" "$2" "${jurisdiction_header[@]}"
 }
+protected_backend_bind "$root" "$scratch" "$account" "$root_token"
 stage=session
-[[ $(request GET tokens/verify "$scratch/token.json") == 200 ]] || stop
-state_unique_json "$scratch/token.json" || stop
-parent=$(jq -er 'select(.success==true and (.errors==null or .errors==[]) and .result.status=="active")
-  | .result.id | strings | select(test("^[a-f0-9]{32}$"))' "$scratch/token.json" 2>/dev/null) || stop
-jq -n --arg parent "$parent" '{parentAccessKeyId:$parent,bucket:"cloudflare-bootstrap-state",permission:"object-read-write",ttlSeconds:900,prefixes:["cloudflare/"]}' >"$scratch/session-request.json"
-unset parent
-new_session() {
-  [[ $(request POST r2/temp-access-credentials "$scratch/session.json" --header 'Content-Type: application/json' --data-binary "@$scratch/session-request.json") == 200 ]] &&
-    backend_session "$scratch/session.json"
-}
-new_session || stop
-
-native() (
-  local mode=$1 name
-  shift
-  while IFS= read -r name; do [[ $name == PATH ]] || unset "$name"; done < <(compgen -e)
-  export HOME="$scratch/home" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1 AWS_EC2_METADATA_DISABLED=true
-  if [[ $mode != local ]]; then
-    AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$scratch/session.json")
-    AWS_SECRET_ACCESS_KEY=$(jq -er .result.secretAccessKey "$scratch/session.json")
-    AWS_SESSION_TOKEN=$(jq -er .result.sessionToken "$scratch/session.json")
-    export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
-  fi
-  if [[ $mode == provider ]]; then export CLOUDFLARE_API_TOKEN="$root_token"; fi
-  "$@"
-)
-tf() { native "$1" timeout --kill-after=10s 240 tofu -chdir="$scratch/work" "${@:2}"; }
-# OpenTofu writes check results in map iteration order, so two reads of one
-# state can list them differently. Compare them in a fixed order; every
-# check result, status and message is still compared.
-canonical_state() {
-  local file=$1
-  [[ -s $file && $(wc -c <"$file") -le 16777216 ]] && state_unique_json "$file" &&
-    jq -ceS 'if (.check_results|type) == "array" then
-        .check_results |= (map(if (.objects|type) == "array" then .objects |= sort_by(.object_addr) else . end)
-          | sort_by(.object_kind, .config_addr))
-      else . end' "$file" 2>/dev/null
-}
-require_same_state() {
-  local raw=$1 normalized=$2
-  cp -- "$raw" "$scratch/local-state/terraform.tfstate" || return 1
-  native local timeout --kill-after=10s 30 tofu -chdir="$scratch/local-state" state pull >"$scratch/raw-decoded.json" 2>/dev/null || return 1
-  canonical_state "$scratch/raw-decoded.json" >"$scratch/raw-canonical.json" || return 1
-  cmp -s "$normalized" "$scratch/raw-canonical.json"
-}
-require_backend_matches_object() {
-  local object=$1
-  tf state state pull >"$scratch/native-current.json" 2>/dev/null || return 1
-  canonical_state "$scratch/native-current.json" >"$scratch/native-current-canonical.json" || return 1
-  require_same_state "$object" "$scratch/native-current-canonical.json"
-}
-capture() {
-  TMPDIR="$scratch" bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$1" "$2" "$OUTPUT_DIR/$3" \
-    "$GITHUB_SHA" "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null 2>&1
-}
-
-stage=source
-for file in "$root"/*.tf "$root/.terraform.lock.hcl"; do
-  [[ -f $file && ! -L $file && $file != *_override.tf && $file != */override.tf ]] || stop
-  cp -- "$file" "$scratch/work/"
-done
-cat >"$scratch/backend.hcl" <<HCL
-bucket = "cloudflare-bootstrap-state"
-key = "cloudflare/production.tfstate"
-workspace_key_prefix = "cloudflare/workspaces"
-region = "auto"
-endpoints = { s3 = "https://$account.r2.cloudflarestorage.com" }
-use_path_style = true
-skip_credentials_validation = true
-skip_region_validation = true
-skip_requesting_account_id = true
-skip_metadata_api_check = true
-skip_s3_checksum = true
-use_lockfile = true
-HCL
-stage=runtime-version
-tf state version -json >"$scratch/version.json" 2>/dev/null || stop
-jq -e '.terraform_version=="1.12.6"' "$scratch/version.json" >/dev/null 2>&1 || stop
+protected_backend_session || stop
 stage=initialize
-tf state init -input=false -lockfile=readonly -no-color -backend-config="$scratch/backend.hcl" >/dev/null 2>&1 || stop
+protected_backend_initialize || stop
 mkdir -m 700 -- "$OUTPUT_DIR" || stop
 
 if [[ $JOURNAL_PHASE == recover ]]; then

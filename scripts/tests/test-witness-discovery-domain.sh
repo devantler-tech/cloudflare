@@ -1,0 +1,189 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+account=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+source=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+issuer=https://pub-0123456789abcdef0123456789abcdef.r2.dev
+trial_run=123456790
+
+mkdir -p "$fixture/root/.github" "$fixture/root/recovery" "$fixture/bin" "$fixture/custody"
+cp -R "$root/scripts" "$fixture/root/scripts"
+age-keygen -o "$fixture/identity" 2>/dev/null
+age-keygen -y "$fixture/identity" > "$fixture/root/.github/dns-recovery-recipient.txt"
+jq -n --arg account "$account" '
+  {account_id:$account,zone_name:"example.invalid",account_tokens:{},dns_records:{},r2_lifecycle_rules:{},
+    r2_buckets:{"cloudflare-bootstrap-state":{jurisdiction:"default"},
+      "world-at-ruin-witness-discovery":{jurisdiction:"default",storage_class:"Standard"}}}
+' > "$fixture/configuration.json"
+jq -n --arg account "$account" --arg domain "${issuer#https://}" '
+  {version:4,terraform_version:"1.12.6",serial:12,lineage:"11111111-2222-3333-4444-555555555555",outputs:{},
+    resources:[
+      {mode:"managed",type:"cloudflare_zone",name:"primary",instances:[{attributes:{name:"example.invalid",account:{id:$account}}}]},
+      {mode:"managed",type:"cloudflare_r2_managed_domain",name:"witness_discovery",
+       provider:"provider[\"registry.opentofu.org/cloudflare/cloudflare\"]",
+       instances:[{index_key:"world-at-ruin-witness-discovery",schema_version:0,attributes:{
+         account_id:$account,bucket_name:"world-at-ruin-witness-discovery",enabled:false,
+         jurisdiction:"default",id:"fixture",bucket_id:"fixture",domain:$domain}}]}]}
+' > "$fixture/baseline.json"
+cp "$fixture/baseline.json" "$fixture/live.json"
+printf 'false\n' > "$fixture/visible"
+bash "$root/scripts/prepare-state-recovery-package.sh" "$fixture/root" "$fixture/baseline.json" \
+  "$fixture/configuration.json" "$fixture/root/recovery/backend-source" "$source" 123456700 2026-01-01T00:00:00Z >/dev/null
+cp -R "$fixture/root/recovery/backend-source" "$fixture/custody/recovery"
+digest=$(shasum -a 256 "$fixture/custody/recovery/manifest.json")
+jq -n --arg source "$source" --arg digest "${digest%% *}" '
+  {kind:"cloudflare-portal-journal-custody",schemaVersion:1,sourceCommit:$source,sourceRun:"123456788",retainedManifestSha256:$digest}
+' > "$fixture/custody/receipt.json"
+
+# Keep real package validation, source and checkpoint admission, plan checks
+# and capture. The fixture supplies only the network and native runtime seam.
+cat >> "$fixture/root/scripts/r2-protected-backend.sh" <<'SH'
+portal_journal_get_state_object() {
+  [[ $1 == "$account" && $2 == "$scratch/session.json" ]] || return 1
+  cp "$FIXTURE_DIR/live.json" "$3"
+}
+require_backend_matches_object() {
+  cmp -s "$FIXTURE_DIR/live.json" "$1"
+}
+request() {
+  [[ $1 == GET && $2 == r2/buckets/world-at-ruin-witness-discovery/domains/managed ]] || return 1
+  jq -n --arg domain "${FIXTURE_ISSUER#https://}" --argjson enabled "$(cat "$FIXTURE_DIR/visible")" '
+    {success:true,result:{domain:$domain,enabled:$enabled}}
+  ' > "$3"
+  printf 200
+}
+protected_backend_session() {
+  printf '%s\n' "$1" >> "$FIXTURE_DIR/sessions"
+}
+new_session() { :; }
+protected_backend_initialize() { :; }
+tf() {
+  local target
+  case "$1 $2" in
+    'provider plan')
+      if [[ " $* " == *' -out=witness.tfplan '* ]]; then
+        jq -n --arg account "$account" --arg bucket world-at-ruin-witness-discovery \
+          --argjson visible "$(cat "$FIXTURE_DIR/visible")" --slurpfile state "$FIXTURE_DIR/live.json" \
+          --slurpfile desired "$desired" '
+          def resource($type; $name; $change):
+            {address:($type+"."+$name+"["+($bucket|@json)+"]"),mode:"managed",
+             provider_name:"registry.opentofu.org/cloudflare/cloudflare",type:$type,change:$change};
+          ($desired[0].r2_buckets[$bucket].witness_discovery_public // false) as $target
+          | ($state[0].resources[1].instances[0].attributes.enabled) as $stored
+          | {name:$bucket,account_id:$account,jurisdiction:"default",storage_class:"Standard"} as $storage
+          | {bucket_name:$bucket,account_id:$account,jurisdiction:"default"} as $domain
+          | {format_version:"1.2",errored:false,
+             variables:{account_id:{value:$account},r2_buckets:{value:$desired[0].r2_buckets},r2_lifecycle_rules:{value:{}}},
+             resource_changes:[
+               resource("cloudflare_r2_bucket";"buckets";{actions:["no-op"],before:$storage,after:$storage}),
+               resource("cloudflare_r2_managed_domain";"witness_discovery";
+                 {actions:["update"],before:($domain+{enabled:$visible}),after:($domain+{enabled:$target})})]}
+          | if $stored!=$visible then .resource_drift=[.resource_changes[1]|.change|={actions,before:(.before+{enabled:$stored}),after:.before}] else . end
+        ' > "$scratch/fixture-plan.json"
+        if [[ $FIXTURE_MODE == foreign-plan ]]; then
+          jq '.resource_changes += [{address:"cloudflare_zone.primary",change:{actions:["delete"]}}]' \
+            "$scratch/fixture-plan.json" > "$scratch/foreign-plan.json"
+          mv "$scratch/foreign-plan.json" "$scratch/fixture-plan.json"
+        fi
+      else
+        target=$(jq -er '(.r2_buckets["world-at-ruin-witness-discovery"].witness_discovery_public // false) | tostring' "$desired")
+        [[ $(cat "$FIXTURE_DIR/visible") == "$target" ]]
+      fi ;;
+    'state show') cat "$scratch/fixture-plan.json" ;;
+    *) return 1 ;;
+  esac
+}
+native() {
+  local target
+  [[ $1 == provider && " $* " == *' apply '* ]] || return 1
+  target=$(jq -er '.resource_changes[1].change.after.enabled|tostring' "$scratch/fixture-plan.json") || return 1
+  printf '%s\n' "$target" >> "$FIXTURE_DIR/applies"
+  printf '%s\n' "$target" > "$FIXTURE_DIR/visible"
+  if [[ $FIXTURE_MODE == lost-state && $target == true ]]; then return 2; fi
+  jq --argjson enable "$target" '.serial+=1|.resources[1].instances[0].attributes.enabled=$enable' \
+    "$FIXTURE_DIR/live.json" > "$FIXTURE_DIR/next.json"
+  mv "$FIXTURE_DIR/next.json" "$FIXTURE_DIR/live.json"
+}
+SH
+
+cat > "$fixture/bin/tool" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+case ${0##*/} in
+  git) printf '%s\n' "$GITHUB_SHA" ;;
+  findmnt) printf '%s\n' tmpfs ;;
+  mktemp)
+    if [[ $* == '-d /dev/shm/cloudflare-witness-domain.XXXXXXXX' ]]; then
+      exec "$FIXTURE_REAL_MKTEMP" -d "$FIXTURE_DIR/runtime.XXXXXXXX"
+    fi
+    exec "$FIXTURE_REAL_MKTEMP" "$@" ;;
+  gh)
+    case $* in
+      'api --hostname github.com repos/devantler-tech/cloudflare/commits/main')
+        jq -n --arg sha "$GITHUB_SHA" '{sha:$sha,commit:{verification:{verified:true}}}' ;;
+      'api --hostname github.com repos/devantler-tech/cloudflare/actions/runs/123456788'|'api --hostname github.com repos/devantler-tech/cloudflare/actions/runs/123456790')
+        id=${*: -1}
+        id=${id##*/}
+        path=.github/workflows/portal-journal-custody.yaml
+        conclusion=success
+        if [[ $id == 123456790 ]]; then path=.github/workflows/witness-discovery-trial.yaml; conclusion=cancelled; fi
+        jq -n --arg id "$id" --arg sha "$GITHUB_SHA" --arg path "$path" --arg conclusion "$conclusion" '
+          {id:$id,head_branch:"main",head_sha:$sha,event:"workflow_dispatch",path:$path,
+           repository:{full_name:"devantler-tech/cloudflare"},head_repository:{full_name:"devantler-tech/cloudflare"},
+           actor:{login:"devantler"},triggering_actor:{login:"devantler"},run_attempt:1,status:"completed",conclusion:$conclusion}' ;;
+      'api --hostname github.com repos/devantler-tech/cloudflare/compare/'*)
+        jq -n --arg sha "$GITHUB_SHA" '{status:"identical",merge_base_commit:{sha:$sha,commit:{verification:{verified:true}}}}' ;;
+      'run download 123456788 --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody --dir '*)
+        cp -R "$FIXTURE_DIR/custody" "${*: -1}" ;;
+      'run download 123456790 --repo devantler-tech/cloudflare --name witness-private-checkpoint --dir '*)
+        mkdir "${*: -1}"
+        cp "$FIXTURE_DIR/checkpoint/witness-checkpoint.json" "${*: -1}/witness-checkpoint.json" ;;
+      *) exit 91 ;;
+    esac ;;
+  *) exit 92 ;;
+esac
+SH
+chmod +x "$fixture/bin/tool"
+for command in gh git findmnt mktemp; do ln -s tool "$fixture/bin/$command"; done
+
+real_mktemp=$(command -v mktemp)
+execute() {
+  local phase=$1 destination=$2 mode=${3:-normal} confirmation=RUN_WITNESS_DISCOVERY run=$trial_run
+  if [[ $phase == recover ]]; then confirmation=RECOVER_WITNESS_DISCOVERY; run=123456791; fi
+  FIXTURE_MODE=$mode FIXTURE_DIR=$fixture FIXTURE_ISSUER=$issuer FIXTURE_REAL_MKTEMP=$real_mktemp \
+    GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_REF=refs/heads/main \
+    GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1 RUNNER_ENVIRONMENT=github-hosted CONFIRMATION=$confirmation \
+    GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/witness-discovery-trial.yaml@refs/heads/main \
+    GITHUB_SHA=$source GITHUB_RUN_ID=$run CUSTODY_RUN_ID=123456788 GH_TOKEN=fixture-github-read \
+    CLOUDFLARE_API_TOKEN=fixture-cloudflare-token CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$fixture/configuration.json")" \
+    OUTPUT_DIR="$fixture/$destination" WITNESS_ISSUER=$issuer WITNESS_RECOVERY_RUN=$trial_run \
+    WITNESS_RUN_RECEIPT="$fixture/checkpoint/witness-checkpoint.json" PATH="$fixture/bin:$PATH" \
+    bash "$fixture/root/scripts/apply-witness-discovery-domain.sh" "$phase" > "$fixture/receipt.out" 2> "$fixture/error"
+}
+require_success() { execute "$@" || { cat "$fixture/error" >&2; exit 1; }; }
+
+require_success checkpoint checkpoint
+grep -Fxq object-read-only "$fixture/sessions"
+[[ ! -e $fixture/applies && -f $fixture/checkpoint/before/state.json.age ]]
+if execute publish rejected foreign-plan; then exit 1; fi
+[[ ! -e $fixture/applies && $(cat "$fixture/visible") == false ]]
+grep -Fxq 'WITNESS_DISCOVERY_DOMAIN=UNVERIFIED stage=plan' "$fixture/error"
+
+require_success publish exposed
+[[ $(cat "$fixture/visible") == true && -f $fixture/exposed/after/state.json.age ]]
+require_success retire retired
+[[ $(cat "$fixture/visible") == false && $(cat "$fixture/applies") == $'true\nfalse' ]]
+require_success retire confirmed-private
+[[ $(cat "$fixture/applies") == $'true\nfalse' ]]
+
+cp "$fixture/baseline.json" "$fixture/live.json"
+if execute publish interrupted lost-state; then exit 1; fi
+[[ $(cat "$fixture/visible") == true ]] && cmp -s "$fixture/live.json" "$fixture/baseline.json"
+require_success recover recovered
+[[ $(cat "$fixture/visible") == false && $(cat "$fixture/applies") == $'true\nfalse\ntrue\nfalse' ]]
+jq -e --arg issuer "$issuer" '.issuer==$issuer and .stamp=="123456790.1"' "$fixture/recovered/recovery-context.json" >/dev/null
+[[ -f $fixture/recovered/after/state.json.age ]]
+echo 'PASS: protected witness checkpoint, guarded publication, idempotent retirement and recovery after a lost state write'

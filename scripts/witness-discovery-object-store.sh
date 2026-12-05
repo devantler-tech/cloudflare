@@ -19,6 +19,8 @@ stamp=${WITNESS_RUN_STAMP:-}
 readonly bucket=world-at-ruin-witness-discovery
 readonly discovery_key=.well-known/openid-configuration jwks_key=keys
 [[ $account =~ ^[a-f0-9]{32}$ && $parent =~ ^[a-f0-9]{32}$ && $stamp =~ ^[1-9][0-9]{0,18}\.[1-9][0-9]{0,4}$ ]] || stop input
+account_digest=$(printf '%s' "$account" | shasum -a 256) || stop account
+[[ ${account_digest%% *} == "${WITNESS_ACCOUNT_SHA256:-}" ]] || stop account
 case $mode in
   upload) [[ $# == 3 ]] || stop input; actions='["PutObject"]' ;;
   cleanup) [[ $# == 1 ]] || stop input; actions='["HeadObject","DeleteObject"]' ;;

@@ -1,0 +1,304 @@
+name: Custody witness discovery trial
+
+"on":
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run the trial or retire a failed trial
+        type: choice
+        required: true
+        options: [trial, recover]
+      confirmation:
+        description: Type RUN_WITNESS_DISCOVERY or RECOVER_WITNESS_DISCOVERY
+        type: string
+        required: true
+      custody_run:
+        description: Successful custody check for the signed main revision
+        type: string
+        required: true
+      recovery_run:
+        description: Failed or cancelled trial run to recover
+        type: string
+        required: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: cloudflare-bootstrap-migration
+  cancel-in-progress: false
+
+jobs:
+  admit:
+    name: Require a confirmed first-attempt dispatch from signed main
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify the dispatch and immutable source
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          CUSTODY_RUN_ID: ${{ inputs.custody_run }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REPOSITORY" == devantler-tech/cloudflare &&
+             "$GITHUB_REF" == refs/heads/main && "$GITHUB_ACTOR" == devantler &&
+             "$GITHUB_RUN_ATTEMPT" == 1 && "$RUNNER_ENVIRONMENT" == github-hosted &&
+             "$GITHUB_WORKFLOW_REF" == devantler-tech/cloudflare/.github/workflows/witness-discovery-trial.yaml@refs/heads/main &&
+             "$CUSTODY_RUN_ID" =~ ^[1-9][0-9]{5,15}$ ]]
+          case "$MODE" in
+            trial) [[ "$CONFIRMATION" == RUN_WITNESS_DISCOVERY && -z "$RECOVERY_RUN_ID" ]] ;;
+            recover) [[ "$CONFIRMATION" == RECOVER_WITNESS_DISCOVERY && "$RECOVERY_RUN_ID" =~ ^[1-9][0-9]{5,15}$ ]] ;;
+            *) exit 1 ;;
+          esac
+          gh api --hostname github.com repos/devantler-tech/cloudflare/commits/main |
+            jq -e --arg sha "$GITHUB_SHA" '.sha==$sha and .commit.verification.verified==true' >/dev/null
+
+  origin:
+    name: Verify the private managed origin
+    needs: admit
+    if: ${{ inputs.mode == 'trial' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      issuer: ${{ steps.origin.outputs.issuer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Read the exact registered private origin
+        id: origin
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+        run: |
+          issuer=$(bash scripts/read-witness-managed-origin.sh private)
+          printf 'issuer=%s\n' "$issuer" >> "$GITHUB_OUTPUT"
+
+  trial:
+    name: Publish, verify and retire the public discovery documents
+    needs: origin
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      CONFIRMATION: ${{ inputs.confirmation }}
+      CUSTODY_RUN_ID: ${{ inputs.custody_run }}
+      WITNESS_ISSUER: ${{ needs.origin.outputs.issuer }}
+      WITNESS_RUN_STAMP: ${{ github.run_id }}.${{ github.run_attempt }}
+      WITNESS_PRODUCT_SHA: 0d6e4bb9b04ba18b885800214d64bf11c1f685e2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the reviewed fixture PR reached protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          merge=$(gh api --hostname github.com repos/devantler-tech/world-at-ruin/pulls/1804 |
+            jq -er --arg sha "$WITNESS_PRODUCT_SHA" '
+              select(.merged==true and .base.repo.full_name=="devantler-tech/world-at-ruin" and .base.ref=="main"
+                and .head.repo.full_name=="devantler-tech/world-at-ruin" and .head.sha==$sha)
+              | .merge_commit_sha | select(test("^[a-f0-9]{40}$"))
+            ')
+          gh api --hostname github.com "repos/devantler-tech/world-at-ruin/compare/$merge...main" |
+            jq -e --arg sha "$merge" '
+              (.status=="identical" or .status=="ahead") and .merge_base_commit.sha==$sha
+              and .merge_base_commit.commit.verification.verified==true
+            ' >/dev/null
+      - name: Check out the reviewed fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: devantler-tech/world-at-ruin
+          ref: ${{ env.WITNESS_PRODUCT_SHA }}
+          path: witness-product
+          persist-credentials: false
+      - name: Build and verify the isolated public package
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/witness-files"
+          output="$RUNNER_TEMP/witness-files"
+          bash scripts/build-witness-discovery-artifact.sh witness-product "$WITNESS_PRODUCT_SHA" "$WITNESS_ISSUER" "$output/bundle.json"
+          jq -c .discovery "$output/bundle.json" > "$output/discovery.json"
+          jq -c .jwks "$output/bundle.json" > "$output/jwks.json"
+
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.12.6
+          tofu_wrapper: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.4
+          cache: false
+      - name: Install the pinned encryption tool
+        run: bash scripts/install-witness-age.sh
+
+      - name: Authenticate and capture the private baseline
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+          OUTPUT_DIR: ${{ runner.temp }}/witness-checkpoint
+        run: PATH="$RUNNER_TEMP/witness-age-bin:$PATH" bash scripts/apply-witness-discovery-domain.sh checkpoint
+      - name: Retain the protected recovery receipt before staging
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: witness-private-checkpoint
+          path: ${{ runner.temp }}/witness-checkpoint/witness-checkpoint.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write and verify only the two objects while the bucket is private
+        id: stage
+        timeout-minutes: 4
+        env:
+          CLOUDFLARE_WITNESS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_WITNESS_ACCOUNT_ID }}
+          CLOUDFLARE_WITNESS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_WITNESS_ACCESS_KEY_ID }}
+          CLOUDFLARE_WITNESS_DISCOVERY_TOKEN: ${{ secrets.CLOUDFLARE_WITNESS_DISCOVERY_TOKEN }}
+        run: |
+          WITNESS_ACCOUNT_SHA256=$(jq -er .accountSha256 "$RUNNER_TEMP/witness-checkpoint/witness-checkpoint.json")
+          export WITNESS_ACCOUNT_SHA256
+          bundle="$RUNNER_TEMP/witness-files/bundle.json"
+          bash scripts/witness-discovery-object-store.sh census
+          touch "$RUNNER_TEMP/witness-files/staging-attempted"
+          bash scripts/witness-discovery-object-store.sh upload "$WITNESS_ISSUER" "$bundle"
+          bash scripts/witness-discovery-object-store.sh census-staged
+          bash scripts/witness-discovery-object-store.sh verify-staged "$WITNESS_ISSUER" "$bundle"
+
+      - name: Enable the development URL with the guarded plan
+        id: publish
+        timeout-minutes: 7
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+          WITNESS_RUN_RECEIPT: ${{ runner.temp }}/witness-checkpoint/witness-checkpoint.json
+          OUTPUT_DIR: ${{ runner.temp }}/witness-publish
+        run: PATH="$RUNNER_TEMP/witness-age-bin:$PATH" bash scripts/apply-witness-discovery-domain.sh publish
+      - name: Verify both public HTTPS responses
+        timeout-minutes: 2
+        run: |
+          output="$RUNNER_TEMP/witness-files"
+          bash scripts/check-witness-discovery-public.sh published "$WITNESS_ISSUER" "$output/discovery.json" "$output/jwks.json"
+
+      - name: Disable the development URL after the publication attempt
+        if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.publish.outcome) }}
+        timeout-minutes: 7
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+          WITNESS_RUN_RECEIPT: ${{ runner.temp }}/witness-checkpoint/witness-checkpoint.json
+          OUTPUT_DIR: ${{ runner.temp }}/witness-retire
+        run: PATH="$RUNNER_TEMP/witness-age-bin:$PATH" bash scripts/apply-witness-discovery-domain.sh retire
+      - name: Remove the trial-owned objects and verify the empty bucket
+        if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.stage.outcome) }}
+        timeout-minutes: 4
+        env:
+          CLOUDFLARE_WITNESS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_WITNESS_ACCOUNT_ID }}
+          CLOUDFLARE_WITNESS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_WITNESS_ACCESS_KEY_ID }}
+          CLOUDFLARE_WITNESS_DISCOVERY_TOKEN: ${{ secrets.CLOUDFLARE_WITNESS_DISCOVERY_TOKEN }}
+        run: |
+          [[ -f "$RUNNER_TEMP/witness-files/staging-attempted" ]] || exit 0
+          WITNESS_ACCOUNT_SHA256=$(jq -er .accountSha256 "$RUNNER_TEMP/witness-checkpoint/witness-checkpoint.json")
+          export WITNESS_ACCOUNT_SHA256
+          result=0
+          bash scripts/witness-discovery-object-store.sh cleanup || result=$?
+          bash scripts/witness-discovery-object-store.sh census || result=$?
+          exit "$result"
+      - name: Verify that both public documents are unreachable
+        if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.stage.outcome) }}
+        timeout-minutes: 2
+        run: |
+          [[ -f "$RUNNER_TEMP/witness-files/staging-attempted" ]] || exit 0
+          bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER"
+      - name: Retain encrypted state captures for independent authentication
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encrypted-witness-discovery-state
+          path: |
+            ${{ runner.temp }}/witness-checkpoint/before/*.age
+            ${{ runner.temp }}/witness-checkpoint/before/manifest.json
+            ${{ runner.temp }}/witness-publish/*/*.age
+            ${{ runner.temp }}/witness-publish/*/manifest.json
+            ${{ runner.temp }}/witness-retire/*/*.age
+            ${{ runner.temp }}/witness-retire/*/manifest.json
+          if-no-files-found: warn
+          retention-days: 7
+
+  recover:
+    name: Retire an interrupted trial by its protected receipt
+    needs: admit
+    if: ${{ inputs.mode == 'recover' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      CONFIRMATION: ${{ inputs.confirmation }}
+      CUSTODY_RUN_ID: ${{ inputs.custody_run }}
+      WITNESS_RECOVERY_RUN: ${{ inputs.recovery_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.12.6
+          tofu_wrapper: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.4
+          cache: false
+      - name: Install the pinned encryption tool
+        run: bash scripts/install-witness-age.sh
+      - name: Authenticate the prior checkpoint and restore the private URL
+        id: restore
+        timeout-minutes: 7
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+          OUTPUT_DIR: ${{ runner.temp }}/witness-recovery
+        run: PATH="$RUNNER_TEMP/witness-age-bin:$PATH" bash scripts/apply-witness-discovery-domain.sh recover
+      - name: Remove only objects owned by the authenticated run
+        if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.restore.outcome) }}
+        timeout-minutes: 4
+        env:
+          CLOUDFLARE_WITNESS_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_WITNESS_ACCOUNT_ID }}
+          CLOUDFLARE_WITNESS_ACCESS_KEY_ID: ${{ secrets.CLOUDFLARE_WITNESS_ACCESS_KEY_ID }}
+          CLOUDFLARE_WITNESS_DISCOVERY_TOKEN: ${{ secrets.CLOUDFLARE_WITNESS_DISCOVERY_TOKEN }}
+        run: |
+          context="$RUNNER_TEMP/witness-recovery/recovery-context.json"
+          [[ -f "$context" ]] || exit 1
+          WITNESS_ACCOUNT_SHA256=$(jq -er .accountSha256 "$context")
+          WITNESS_RUN_STAMP=$(jq -er .stamp "$context")
+          export WITNESS_ACCOUNT_SHA256 WITNESS_RUN_STAMP
+          result=0
+          bash scripts/witness-discovery-object-store.sh cleanup || result=$?
+          bash scripts/witness-discovery-object-store.sh census || result=$?
+          exit "$result"
+      - name: Independently verify that both public documents are unreachable
+        if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), steps.restore.outcome) }}
+        timeout-minutes: 2
+        run: |
+          issuer=$(jq -er .issuer "$RUNNER_TEMP/witness-recovery/recovery-context.json")
+          bash scripts/check-witness-discovery-public.sh retired "$issuer"
+      - name: Retain the encrypted restored state
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encrypted-witness-discovery-recovery
+          path: |
+            ${{ runner.temp }}/witness-recovery/*/*.age
+            ${{ runner.temp }}/witness-recovery/*/manifest.json
+          if-no-files-found: warn
+          retention-days: 7

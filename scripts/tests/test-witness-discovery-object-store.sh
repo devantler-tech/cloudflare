@@ -126,8 +126,12 @@ run() {
   shift
   : > "$scratch/requests"
   local account=11111111111111111111111111111111 parent=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  local digest
+  digest=$(printf '%s' "$account" | shasum -a 256)
+  if [[ $scenario == wrong-account ]]; then digest='not the checkpoint account'; fi
   FIXTURE_MODE=$scenario FIXTURE_DIR=$scratch FIXTURE_ACCOUNT=$account FIXTURE_PARENT=$parent \
     CLOUDFLARE_WITNESS_ACCOUNT_ID=$account CLOUDFLARE_WITNESS_ACCESS_KEY_ID=$parent \
+    WITNESS_ACCOUNT_SHA256=${digest%% *} \
     CLOUDFLARE_WITNESS_DISCOVERY_TOKEN=fixture-r2-parent-credential WITNESS_RUN_STAMP=7654321.1 \
     PATH="$scratch/bin:$PATH" bash "$root/scripts/witness-discovery-object-store.sh" "$@" > "$scratch/out" 2> "$scratch/error"
 }
@@ -143,6 +147,8 @@ if run foreign cleanup; then exit 1; fi
 if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery' ]]
 if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 1; fi
+[[ ! -s $scratch/requests ]]
+if run wrong-account upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ ! -s $scratch/requests ]]
 run empty census || { cat "$scratch/error" >&2; exit 1; }
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
