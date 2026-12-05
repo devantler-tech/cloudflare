@@ -32,6 +32,20 @@ jq -e --slurpfile original "$scratch/configuration.json" '
   .r2_buckets["platform-recovery"] == {jurisdiction:"default",storage_class:"Standard"}
   and (del(.r2_buckets["platform-recovery"]) == $original[0])
 ' "$scratch/desired-recovery.json" >/dev/null
+portal_journal_configuration "$scratch/root" "$scratch/configuration.json" world-at-ruin-witness-discovery witness-discovery >"$scratch/desired-witness.json"
+jq -e --slurpfile original "$scratch/configuration.json" '
+  .r2_buckets["world-at-ruin-witness-discovery"] == {
+    jurisdiction:"default",storage_class:"Standard",witness_discovery_public:false
+  }
+  and (del(.r2_buckets["world-at-ruin-witness-discovery"]) == $original[0])
+' "$scratch/desired-witness.json" >/dev/null
+reviewed_buckets "$scratch/desired-witness.json"
+jq '.r2_buckets["world-at-ruin-witness-discovery"].witness_discovery_public=true' \
+  "$scratch/desired-witness.json" >"$scratch/public-witness.json"
+if reviewed_buckets "$scratch/public-witness.json"; then
+  printf '%s\n' 'FAIL: retained storage accepted public witness discovery' >&2
+  exit 1
+fi
 
 reject_configuration() {
   if portal_journal_configuration "$scratch/root" "$1" "$2" "$4" >"$scratch/unexpected.json"; then
@@ -46,6 +60,8 @@ reject_configuration "$scratch/configuration.json" fixture-portal-journal 'a buc
 reject_configuration "$scratch/configuration.json" fixture-portal-journal 'an unknown profile' archive
 reject_configuration "$scratch/configuration.json" other-recovery 'a renamed platform recovery bucket' platform-recovery
 reject_configuration "$scratch/configuration.json" platform-recovery 'the platform recovery name as the journal' portal-journal
+reject_configuration "$scratch/configuration.json" world-at-ruin-witness-discovery 'the witness name as the journal' portal-journal
+reject_configuration "$scratch/configuration.json" other-witness 'a renamed witness bucket' witness-discovery
 reject_configuration "$scratch/configuration.json" cloudflare-bootstrap-state 'the state bucket as platform recovery' platform-recovery
 jq '.r2_buckets["platform-recovery"]={}' "$scratch/configuration.json" >"$scratch/declared-recovery.json"
 reject_configuration "$scratch/declared-recovery.json" platform-recovery 'an already declared platform recovery bucket' platform-recovery
@@ -142,7 +158,7 @@ case "$method $url" in
       printf 404
     fi
     ;;
-  "GET $prefix/r2/buckets/platform-recovery")
+  "GET $prefix/r2/buckets/platform-recovery"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery")
     # A default-jurisdiction bucket is addressed without a jurisdiction header.
     [[ -z $header ]]
     printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
@@ -223,8 +239,10 @@ case "${dir##*/} $*" in
     [[ -z ${AWS_SESSION_TOKEN:-} && -z ${CLOUDFLARE_API_TOKEN:-} ]]
     jq -n --slurpfile config "$dir/production.auto.tfvars.json" --arg scenario "$(cat "$base/scenario")" \
       --arg profile "$(cat "$base/profile")" '
-      (if $profile=="platform-recovery" then "platform-recovery" else "fixture-portal-journal" end) as $bucket
-      | (if $profile=="platform-recovery" then "default" else "eu" end) as $jurisdiction
+      (if $profile=="platform-recovery" then "platform-recovery"
+       elif $profile=="witness-discovery" then "world-at-ruin-witness-discovery"
+       else "fixture-portal-journal" end) as $bucket
+      | (if $profile=="portal-journal" then "eu" else "default" end) as $jurisdiction
       | def change($kind; $name; $item):
         {address:($kind+"."+$name+"["+($bucket|@json)+"]"),type:$kind,mode:"managed",
           provider_name:"registry.opentofu.org/cloudflare/cloudflare",
@@ -232,6 +250,9 @@ case "${dir##*/} $*" in
       {format_version:"1.2",errored:false,variables:($config[0]|map_values({value:.})),resource_changes:(
         if $profile=="platform-recovery" then
           [change("cloudflare_r2_bucket";"buckets";{name:$bucket,storage_class:"Standard"})]
+        elif $profile=="witness-discovery" then
+          [change("cloudflare_r2_bucket";"buckets";{name:$bucket,storage_class:"Standard"}),
+           change("cloudflare_r2_managed_domain";"witness_discovery";{bucket_name:$bucket,enabled:($scenario=="public-witness-plan")})]
         else
           [change("cloudflare_r2_bucket";"buckets";{name:$bucket}),
            change("cloudflare_r2_bucket_lock";"retention";{bucket_name:$bucket,
@@ -300,6 +321,23 @@ jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket platform-reco
   -f "$root/scripts/check-portal-journal-plan.jq" "$scratch/recovered-recovery-plan.json" >/dev/null
 jq -e '.resourceCreates==1 and .resourceUpdates==0 and .resourceDeletes==0' \
   "$scratch/result-recovery-bucket/manifest.json" >/dev/null
+if ! run_proposal witness-bucket witness-discovery; then
+  cat "$scratch/run.out" >&2
+  exit 1
+fi
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=ENCRYPTED provider_writes=0' "$scratch/run.out"
+age -d -i "$scratch/identity" "$scratch/result-witness-bucket/configuration.json.age" | cmp -s "$scratch/desired-witness.json" -
+age -d -i "$scratch/identity" "$scratch/result-witness-bucket/plan.json.age" >"$scratch/recovered-witness-plan.json"
+bucket_provision_plan "$root" witness-discovery aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa world-at-ruin-witness-discovery \
+  "$scratch/recovered-witness-plan.json"
+jq -e '.resourceCreates==2 and .resourceUpdates==0 and .resourceDeletes==0' \
+  "$scratch/result-witness-bucket/manifest.json" >/dev/null
+if run_proposal public-witness-plan witness-discovery; then
+  printf '%s\n' 'FAIL: planner encrypted a proposal with public witness discovery' >&2
+  exit 1
+fi
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out"
+[[ ! -e "$scratch/result-public-witness-plan" ]]
 if run_proposal unknown-profile archive; then
   printf '%s\n' 'FAIL: planner accepted a bucket without a reviewed profile' >&2
   exit 1

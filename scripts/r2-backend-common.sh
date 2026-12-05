@@ -29,24 +29,28 @@ backend_configuration() {
 # additions only. At most one EU account-removal journal with its 30-day lock
 # and no object expiration, and at most the platform recovery bucket in the
 # default jurisdiction, Standard class, with no lock, location hint or
-# lifecycle rule. Nothing else.
+# lifecycle rule. The dedicated witness bucket follows those same storage
+# settings and is retained with its development URL disabled.
 reviewed_buckets() {
   jq -e '
     . as $c
-    | ($c.r2_buckets|keys) as $buckets
-    | ($buckets-["cloudflare-bootstrap-state","platform-recovery"]) as $journals
+    | def unlocked_standard($name):
+        ($c.r2_buckets[$name] |
+          .jurisdiction=="default" and (.storage_class//"Standard")=="Standard" and .location==null
+          and .retention_lock_days==null and (.account_removal_journal//false)==false)
+        and $c.r2_lifecycle_rules[$name]==null;
+    ($c.r2_buckets|keys) as $buckets
+    | ($buckets-["cloudflare-bootstrap-state","platform-recovery","world-at-ruin-witness-discovery"]) as $journals
     | ($c.r2_buckets|has("cloudflare-bootstrap-state"))
+    and all($c.r2_buckets[]; .witness_discovery_public==null or .witness_discovery_public==false)
     and ($journals|length)<=1
     and all($journals[]; . as $name
       | ($name|test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z"))
       and ($c.r2_buckets[$name]|.jurisdiction=="eu" and .account_removal_journal==true and .retention_lock_days==30)
       and ($c.r2_lifecycle_rules[$name]|
         .==null or (type=="array" and all(.[]; .enabled==false or .delete_objects_after_days==null))))
-    and (($c.r2_buckets|has("platform-recovery")|not) or (
-      ($c.r2_buckets["platform-recovery"]|
-        .jurisdiction=="default" and (.storage_class//"Standard")=="Standard" and .location==null
-        and .retention_lock_days==null and (.account_removal_journal//false)==false)
-      and $c.r2_lifecycle_rules["platform-recovery"]==null))
+    and (($c.r2_buckets|has("platform-recovery")|not) or unlocked_standard("platform-recovery"))
+    and (($c.r2_buckets|has("world-at-ruin-witness-discovery")|not) or unlocked_standard("world-at-ruin-witness-discovery"))
   ' "$1" >/dev/null 2>&1
 }
 # The live DNS workflow and the reviewed bucket additions may read a retained

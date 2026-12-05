@@ -75,11 +75,10 @@ portal_journal_plan_receipt() (
 
 # Use Cloudflare readback to establish the bucket's effective protections even
 # when the desired OpenTofu configuration and its state agree. The journal must
-# carry its 30-day lock. The platform recovery bucket must carry no lock, so the
-# backup tools that own its data can delete their own expired copies. Neither
-# bucket may have a lifecycle rule that expires objects.
+# carry its 30-day lock. The recovery and witness buckets must permit their
+# owners to remove objects. The provisioned witness URL must be disabled.
 portal_journal_live_protection() {
-  local profile=$1 bucket=$2 properties=$3 lock=$4 lifecycle=$5 file jurisdiction
+  local profile=$1 bucket=$2 properties=$3 lock=$4 lifecycle=$5 domain=${6:-} file jurisdiction
   jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
   for file in "$properties" "$lock" "$lifecycle"; do
     [[ -f $file && ! -L $file && $(wc -c <"$file") -le 32768 ]] || return 1
@@ -89,13 +88,20 @@ portal_journal_live_protection() {
   jq -e --arg bucket "$bucket" --arg jurisdiction "$jurisdiction" \
     '.result | .name==$bucket and (.jurisdiction // "default")==$jurisdiction and .storage_class=="Standard"' \
     "$properties" >/dev/null 2>&1 || return 1
-  if [[ $profile == platform-recovery ]]; then
+  if [[ $profile != portal-journal ]]; then
     jq -e '.result.rules | . == null or (type=="array" and length==0)' "$lock" >/dev/null 2>&1 || return 1
   else
     jq -e '.result.rules | type=="array" and length==1 and
       (.[0] | .id=="account-removal-retention" and .enabled==true and .prefix=="" and
         .condition.type=="Age" and .condition.maxAgeSeconds==2592000 and .condition.date==null)' \
       "$lock" >/dev/null 2>&1 || return 1
+  fi
+  if [[ $profile == witness-discovery ]]; then
+    [[ $bucket == "$(bucket_profile_name "$profile")" && -f $domain && ! -L $domain &&
+      $(wc -c <"$domain") -le 32768 ]] || return 1
+    state_unique_json "$domain" || return 1
+    jq -e '.success==true and (.errors==null or .errors==[]) and .result.enabled==false' \
+      "$domain" >/dev/null 2>&1 || return 1
   fi
   jq -e '.result.rules | type=="array" and all(.[];
     (.enabled|type=="boolean") and (.enabled==false or .deleteObjectsTransition==null))' \
