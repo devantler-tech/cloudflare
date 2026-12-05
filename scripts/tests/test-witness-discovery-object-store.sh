@@ -45,12 +45,15 @@ if [[ $url == "https://api.cloudflare.com/client/v4/accounts/$FIXTURE_ACCOUNT/r2
   [[ $method == POST && $config == 'header = "Authorization: Bearer fixture-r2-parent-credential"' ]]
   jq -e --arg mode "$FIXTURE_MODE" --arg parent "$FIXTURE_PARENT" '
     .bucket=="world-at-ruin-witness-discovery" and .parentAccessKeyId==$parent and .ttlSeconds==900
-    and (if $mode=="empty" or $mode=="occupied" or $mode=="truncated" or $mode=="incomplete" then
+    and (if $mode=="empty" or $mode=="occupied" or $mode=="truncated" or $mode=="incomplete" or
+             $mode=="staged" or $mode=="extra" then
       keys==["actions","bucket","parentAccessKeyId","ttlSeconds"] and .actions==["ListObjectsV2"]
     else
       keys==["actions","bucket","objects","parentAccessKeyId","ttlSeconds"]
       and .objects==[".well-known/openid-configuration","keys"]
-      and .actions==(if $mode=="upload" or $mode=="collision" then ["PutObject"] else ["HeadObject","DeleteObject"] end)
+      and .actions==(if $mode=="upload" or $mode=="collision" then ["PutObject"]
+        elif $mode=="verified" or $mode=="wrong-bytes" or $mode=="wrong-mime" then ["GetObject"]
+        else ["HeadObject","DeleteObject"] end)
     end)
   ' "$body" >/dev/null
   printf 'issue\n' >> "$FIXTURE_DIR/requests"
@@ -62,13 +65,18 @@ fi
 base="https://$FIXTURE_ACCOUNT.r2.cloudflarestorage.com/world-at-ruin-witness-discovery"
 if [[ $url == "$base" ]]; then
   [[ $method == GET ]]
-  [[ ${query[*]} == 'list-type=2 prefix= max-keys=1' ]]
+  case $FIXTURE_MODE in
+    staged|extra) [[ ${query[*]} == 'list-type=2 prefix= max-keys=3' ]] ;;
+    *) [[ ${query[*]} == 'list-type=2 prefix= max-keys=1' ]] ;;
+  esac
   printf 'GET bucket\n' >> "$FIXTURE_DIR/requests"
   case $FIXTURE_MODE in
     empty) result='<KeyCount>0</KeyCount><IsTruncated>false</IsTruncated>' ;;
     occupied) result='<KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>foreign.json</Key></Contents>' ;;
     truncated) result='<KeyCount>0</KeyCount><IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>' ;;
     incomplete) result='<KeyCount>1</KeyCount><IsTruncated>false</IsTruncated>' ;;
+    staged) result='<KeyCount>2</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>.well-known/openid-configuration</Key></Contents><Contents><Key>keys</Key></Contents>' ;;
+    extra) result='<KeyCount>3</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>.well-known/openid-configuration</Key></Contents><Contents><Key>extra</Key></Contents><Contents><Key>keys</Key></Contents>' ;;
     *) exit 91 ;;
   esac
   printf '<ListBucketResult><Name>world-at-ruin-witness-discovery</Name><Prefix></Prefix>%s</ListBucketResult>\n' "$result" > "$output"
@@ -82,6 +90,16 @@ case $url in
 esac
 printf '%s %s\n' "$method" "$key" >> "$FIXTURE_DIR/requests"
 case $method in
+  GET)
+    if [[ $FIXTURE_MODE == wrong-bytes && $key == jwks ]]; then
+      printf '{}\n' > "$output"
+    else
+      jq -c --arg field "$field" '.[$field]' "$FIXTURE_DIR/valid.json" > "$output"
+    fi
+    mime=application/json
+    if [[ $FIXTURE_MODE == wrong-mime ]]; then mime=text/plain; fi
+    printf 'Content-Type: %s\r\nCache-Control: no-store, max-age=0\r\nX-Amz-Meta-Witness-Run: 7654321.1\r\n' "$mime" > "$dump"
+    printf 200 ;;
   PUT)
     [[ ${headers[0]} == 'Content-Type: application/json' &&
        ${headers[1]} == 'Cache-Control: no-store, max-age=0' &&
@@ -132,4 +150,11 @@ if run occupied census; then exit 1; fi
 if run truncated census; then exit 1; fi
 if run incomplete census; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
-printf '%s\n' 'PASS: exact-object grants, no overwrite, ownership-bound cleanup and complete empty-bucket census'
+run staged census-staged || { cat "$scratch/error" >&2; exit 1; }
+if run extra census-staged; then exit 1; fi
+[[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
+run verified verify-staged "$issuer" "$scratch/valid.json" || { cat "$scratch/error" >&2; exit 1; }
+[[ $(cat "$scratch/requests") == $'issue\nGET discovery\nGET jwks' ]]
+if run wrong-bytes verify-staged "$issuer" "$scratch/valid.json"; then exit 1; fi
+if run wrong-mime verify-staged "$issuer" "$scratch/valid.json"; then exit 1; fi
+printf '%s\n' 'PASS: exact-object grants, scoped cleanup, complete bucket census and private staged readback'
