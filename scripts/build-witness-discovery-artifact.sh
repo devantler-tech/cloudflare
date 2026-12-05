@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the public-only export in a dedicated credential-free runner job.
-# The protected caller pins and verifies the reviewed World at Ruin revision.
+# The protected caller pins the reviewed World at Ruin revision.
 set -euo pipefail
 
 stop() {
@@ -19,6 +19,9 @@ root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 source_dir=$(cd -- "$checkout" && pwd -P) || stop source
 [[ $(git -C "$source_dir" rev-parse --show-toplevel) == "$source_dir" &&
   $(git -C "$source_dir" rev-parse HEAD) == "$revision" ]] || stop source
+gh api --hostname github.com "repos/devantler-tech/world-at-ruin/commits/$revision" 2>/dev/null |
+  jq -e --arg sha "$revision" '.sha==$sha and .commit.verification.verified==true' >/dev/null || stop signature
+unset GH_TOKEN GITHUB_TOKEN
 
 umask 077
 scratch=$(mktemp -d)
