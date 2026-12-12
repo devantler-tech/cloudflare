@@ -402,19 +402,25 @@ evidence if OpenTofu could not save to R2. Compare the state with the live zone
 and retain the package that matches what Cloudflare actually holds. Then
 dispatch a plan to see what is still pending.
 
-To hand a record to external-dns without a gap, its `DNSEndpoint` entry must
-already be live, because external-dns deletes a record it owns that no source
-declares. Then take three changes. Apply each only after the previous apply has
-finished and no older apply is queued or running (ADR 0003, decision 6):
+To hand records to external-dns without a gap, move a whole record set at once:
+every record with the same name and type, such as all the apex TXT records.
+Its `DNSEndpoint` entries must already be live, because external-dns deletes a
+record it owns that no source declares. Then take three changes. Apply each only
+after the previous apply has finished and no older apply is queued or running
+(ADR 0003, decision 6):
 
-1. Replace the record's resource with a `removed` block that keeps the record
-   (`lifecycle { destroy = false }`). The record stays in Cloudflare, and
-   neither OpenTofu nor external-dns writes it.
-2. Create its ownership TXT record. external-dns owns the record from then on.
+1. Replace the resource of every record in the set with a `removed` block that
+   keeps the record (`lifecycle { destroy = false }`). The records stay in
+   Cloudflare, and neither OpenTofu nor external-dns writes them.
+2. Create the set's ownership TXT record. external-dns owns the set from then on.
    The plan guard's handover validator admits only A, AAAA and CNAME records
    without underscores today. For an MX, TXT or underscore-named record, widen
    it first, keeping its ownership checks.
 3. Forget the ownership record the same way, because external-dns now owns it.
+
+Finish all three changes for every record set before the change that deletes
+the OpenTofu apply workflows (ADR 0003, decision 5). Without those workflows, a
+forgotten record that has no ownership record yet would have no writer at all.
 
 To undo an
 apply, revert its pull request and run the same two dispatches; a revert that

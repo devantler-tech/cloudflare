@@ -44,20 +44,23 @@ manages the tokens.
    zone, buckets and tokens never get the `Delete` management policy: that replaces OpenTofu's
    `prevent_destroy`. Records move to external-dns through one-time ownership records, as `www`
    did (#76, #78, #79).
-5. **OpenTofu goes last, and all at once.** DNS records move to external-dns one at a time
-   (decision 6). Nothing else is forgotten one by one. Once every other object is observed by
-   Crossplane and matches Git, one change deletes the OpenTofu apply and journal workflows, the
-   OpenTofu files and the recovery scripts, and OpenTofu can never write again. The state bucket
-   is retired once no state in it is needed.
+5. **OpenTofu goes last, and all at once.** DNS records move to external-dns one record set at
+   a time (decision 6). Nothing else is forgotten one by one. Once every DNS handover has
+   finished all three of its applies, and every other object is observed by Crossplane and
+   matches Git, one change deletes the OpenTofu apply and journal workflows, the OpenTofu files
+   and the recovery scripts, and OpenTofu can never write again. The state bucket is retired
+   once no state in it is needed.
 6. **Writes never overlap.** An OpenTofu apply runs from the commit it was dispatched at, and
    applies queue behind each other, so an older apply can still run after a newer commit lands.
-   - **A DNS record** moves in the three applies the runbook lists:
-     1. Forget the record.
-     2. Add its ownership record.
+   - **A DNS record set**, every record with the same name and type, moves as one in the three
+     applies the runbook lists:
+     1. Forget every record in the set.
+     2. Add the set's ownership record.
      3. Forget the ownership record.
 
-     Each apply runs only after the previous one has finished, with no older apply queued or
-     running. All three go through the guarded `dns-apply` workflow. Its handover validator
+     The apex TXT records, for example, move together. Each apply runs only after the previous
+     one has finished, with no older apply queued or running. All three go through the guarded
+     `dns-apply` workflow. Its handover validator
      admits only A, AAAA and CNAME records without underscores today. So the first handover of
      an MX, TXT or underscore-named record widens it, and keeps its ownership checks.
    - **Every other object** stays Observe-only in Crossplane until the change that deletes the
