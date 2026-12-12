@@ -411,6 +411,9 @@ finished and no older apply is queued or running (ADR 0003, decision 6):
    (`lifecycle { destroy = false }`). The record stays in Cloudflare, and
    neither OpenTofu nor external-dns writes it.
 2. Create its ownership TXT record. external-dns owns the record from then on.
+   The plan guard's handover validator admits only A, AAAA and CNAME records
+   without underscores today. For an MX, TXT or underscore-named record, widen
+   it first, keeping its ownership checks.
 3. Forget the ownership record the same way, because external-dns now owns it.
 
 To undo an

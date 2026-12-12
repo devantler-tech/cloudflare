@@ -44,27 +44,28 @@ manages the tokens.
    zone, buckets and tokens never get the `Delete` management policy: that replaces OpenTofu's
    `prevent_destroy`. Records move to external-dns through one-time ownership records, as `www`
    did (#76, #78, #79).
-5. **OpenTofu goes last.** Once every resource is adopted and checked, `removed` blocks make
-   OpenTofu forget each one without destroying it. Then the OpenTofu files, the apply and journal
-   workflows and the recovery scripts are deleted, and the state bucket is retired once no state
-   in it is needed.
-6. **The handoff is ordered, never simultaneous.** An OpenTofu apply runs from the commit it was
-   dispatched at, and applies queue behind each other, so an older apply can still run after a
-   newer commit lands. Each object therefore moves in three steps:
-   1. Crossplane observes it only, so it cannot write.
-   2. The `removed` change is applied, and that apply has finished with the object gone from the
-      state. No other apply is queued or running at that point.
-   3. Only then does a later change give Crossplane `Update`, or for DNS, let external-dns take
-      the records over through their ownership records.
+5. **OpenTofu goes last, and all at once.** DNS records move to external-dns one at a time
+   (decision 6). Nothing else is forgotten one by one. Once every other object is observed by
+   Crossplane and matches Git, one change deletes the OpenTofu apply and journal workflows, the
+   OpenTofu files and the recovery scripts, and OpenTofu can never write again. The state bucket
+   is retired once no state in it is needed.
+6. **Writes never overlap.** An OpenTofu apply runs from the commit it was dispatched at, and
+   applies queue behind each other, so an older apply can still run after a newer commit lands.
+   - **A DNS record** moves in the three applies the runbook lists:
+     1. Forget the record.
+     2. Add its ownership record.
+     3. Forget the ownership record.
 
-   An apply dispatched from a commit older than the `removed` change is never run after it:
-   cancel it.
-
-   Every `removed` change goes through the guarded `dns-apply` workflow, the only apply path for
-   existing resources. Its plan guard, `scripts/check-dns-plan.jq`, admits only `no-op` today
-   for anything except DNS records and the listed zone settings. The first change that forgets
-   another kind of object widens the guard to admit `forget` for exactly that kind. The guard
-   still rejects every `delete` and every replacement.
+     Each apply runs only after the previous one has finished, with no older apply queued or
+     running. All three go through the guarded `dns-apply` workflow. Its handover validator
+     admits only A, AAAA and CNAME records without underscores today. So the first handover of
+     an MX, TXT or underscore-named record widens it, and keeps its ownership checks.
+   - **Every other object** stays Observe-only in Crossplane until the change that deletes the
+     OpenTofu apply workflows has merged, with no apply queued or running when it lands. Every
+     apply is a manual dispatch from `main`, so once the workflows are gone from `main`, none
+     can run. Only a later change gives Crossplane `Update`. Because nothing is forgotten
+     first, the plan guard and the state recovery checks never have to admit a state without
+     the zone.
 
 ## Bootstrap and recovery
 
@@ -91,5 +92,5 @@ manages the tokens.
 - `provider-cloudflare` grows from zone settings and bot management to the zone, R2 and API
   tokens, including tokens whose scopes come from a Secret.
 - Until OpenTofu is removed, it and Crossplane both see the same objects. Each object is
-  written by exactly one of them at a time: Crossplane only observes it until OpenTofu has
-  forgotten it (decision 6).
+  written by exactly one of them at a time: Crossplane only observes it until OpenTofu can no
+  longer write it (decision 6).
