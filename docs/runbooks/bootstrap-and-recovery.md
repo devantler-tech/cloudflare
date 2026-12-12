@@ -402,10 +402,18 @@ evidence if OpenTofu could not save to R2. Compare the state with the live zone
 and retain the package that matches what Cloudflare actually holds. Then
 dispatch a plan to see what is still pending.
 
-To hand a record to external-dns without a gap, create its ownership TXT
-record and replace the record's resource with a `removed` block that keeps the
-record (`lifecycle { destroy = false }`), in the same change. Forget the
-ownership record in the next change, because external-dns then owns it. To undo an
+To hand a record to external-dns without a gap, its `DNSEndpoint` entry must
+already be live, because external-dns deletes a record it owns that no source
+declares. Then take three changes. Apply each only after the previous apply has
+finished and no older apply is queued or running (ADR 0003, decision 6):
+
+1. Replace the record's resource with a `removed` block that keeps the record
+   (`lifecycle { destroy = false }`). The record stays in Cloudflare, and
+   neither OpenTofu nor external-dns writes it.
+2. Create its ownership TXT record. external-dns owns the record from then on.
+3. Forget the ownership record the same way, because external-dns now owns it.
+
+To undo an
 apply, revert its pull request and run the same two dispatches; a revert that
 would delete a record is refused unless that record gets a retirement entry, as
 below. Restore deleted values by declaring them again.

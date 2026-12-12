@@ -60,6 +60,12 @@ manages the tokens.
    An apply dispatched from a commit older than the `removed` change is never run after it:
    cancel it.
 
+   Every `removed` change goes through the guarded `dns-apply` workflow, the only apply path for
+   existing resources. Its plan guard, `scripts/check-dns-plan.jq`, admits only `no-op` today
+   for anything except DNS records and the listed zone settings. The first change that forgets
+   another kind of object widens the guard to admit `forget` for exactly that kind. The guard
+   still rejects every `delete` and every replacement.
+
 ## Bootstrap and recovery
 
 - **The provider's own token** is minted by one last OpenTofu apply, its value put in custody,
