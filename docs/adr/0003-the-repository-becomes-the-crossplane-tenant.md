@@ -48,12 +48,28 @@ manages the tokens.
    OpenTofu forget each one without destroying it. Then the OpenTofu files, the apply and journal
    workflows and the recovery scripts are deleted, and the state bucket is retired once no state
    in it is needed.
+6. **The handoff is ordered, never simultaneous.** An OpenTofu apply runs from the commit it was
+   dispatched at, and applies queue behind each other, so an older apply can still run after a
+   newer commit lands. Each object therefore moves in three steps:
+   1. Crossplane observes it only, so it cannot write.
+   2. The `removed` change is applied, and that apply has finished with the object gone from the
+      state. No other apply is queued or running at that point.
+   3. Only then does a later change give Crossplane `Update`, or for DNS, let external-dns take
+      the records over through their ownership records.
+
+   An apply dispatched from a commit older than the `removed` change is never run after it:
+   cancel it.
 
 ## Bootstrap and recovery
 
 - **The provider's own token** is minted by one last OpenTofu apply, its value put in custody,
   and then adopted like every other token. It is the only credential that has to exist before
   the provider can work.
+- **If the provider's token is lost or revoked**, nothing in Git can replace it, because the
+  provider needs a working token before it can mint one. This is the one recorded bootstrap
+  exception. The account owner mints a replacement by hand with the same permissions, which
+  OpenBao records next to the token, and puts its value in custody. The provider then works
+  again, and the next reconcile adopts the new token by name. The runbook lists these steps.
 - **After a full cluster loss**, the platform starts with the buckets and token values that
   already exist, then Crossplane re-adopts every object. Nothing waits on Crossplane to create
   anything.
@@ -69,5 +85,5 @@ manages the tokens.
 - `provider-cloudflare` grows from zone settings and bot management to the zone, R2 and API
   tokens, including tokens whose scopes come from a Secret.
 - Until OpenTofu is removed, it and Crossplane both see the same objects. Each object is
-  managed by exactly one of them at a time: OpenTofu forgets an object in the same change that
-  lets Crossplane write it.
+  written by exactly one of them at a time: Crossplane only observes it until OpenTofu has
+  forgotten it (decision 6).
