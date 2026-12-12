@@ -18,8 +18,8 @@ external-dns `DNSEndpoint`, and `provider-cloudflare` managed resources. Each
 object moves from OpenTofu to `deploy/` by adoption, never by recreation. A
 managed resource stays Observe-only until OpenTofu can no longer write it: until
 the change that deletes the OpenTofu apply workflows has merged with no apply
-queued or running. DNS records move one at a time through the runbook's
-handover instead (ADR 0003, decisions 5 and 6).
+queued or running. DNS records move one record set at a time through the
+runbook's handover instead, and every handover finishes first (ADR 0003, decisions 5 and 6).
 Never write a zone or account ID, a token scope or an IP condition into
 `deploy/`: those come from OpenBao. A changed record in
 `deploy/dns-endpoint.yaml` needs the platform's `restrict-explicit-dns-records`
