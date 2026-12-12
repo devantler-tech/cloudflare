@@ -43,7 +43,7 @@ jobs:
   retired-repo-links:
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@2241107573fc6e7b90e025b5eb7ceb6991cd27fe # v24.0.5
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@24ff2e26780b91e3cccd9c3fcfb1951f1dd1790c # v26.10.5
 
   required-checks:
     name: CI - Required Checks
