@@ -15,8 +15,10 @@ This repository is becoming a Crossplane GitOps platform tenant
 ([ADR 0003](docs/adr/0003-the-repository-becomes-the-crossplane-tenant.md)).
 `deploy/` holds what the platform applies: the zone's DNS records as an
 external-dns `DNSEndpoint`, and `provider-cloudflare` managed resources. Each
-object moves from OpenTofu to `deploy/` by adoption, never by recreation, and
-OpenTofu forgets an object in the same change that lets Crossplane write it.
+object moves from OpenTofu to `deploy/` by adoption, never by recreation. A
+managed resource stays Observe-only until OpenTofu's `removed` apply for it has
+finished with no older apply queued or running. Only a later change gives it
+`Update` (ADR 0003, decision 6).
 Never write a zone or account ID, a token scope or an IP condition into
 `deploy/`: those come from OpenBao. A changed record in
 `deploy/dns-endpoint.yaml` needs the platform's `restrict-explicit-dns-records`
