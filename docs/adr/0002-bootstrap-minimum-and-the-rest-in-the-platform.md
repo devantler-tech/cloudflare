@@ -1,6 +1,6 @@
 # ADR 0002: Keep only the bootstrap minimum here; manage the rest from the platform
 
-- Status: Accepted
+- Status: Superseded by ADR 0003, except decision 4
 - Date: 2026-12-12
 - Amends: [ADR 0001](0001-cluster-independent-cloudflare-owner.md)
 
