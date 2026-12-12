@@ -1,0 +1,99 @@
+---
+# The devantler.tech zone's own DNS records, published by the platform's
+# external-dns. Product records stay with their products: www comes from the
+# business site's route, and the mail host, MTA-STS and Amazon SES records
+# from the platform. These are the zone's remaining records: the apex, the
+# KSail documentation, the mail domain's MX, SPF and DMARC records, and the
+# domain-ownership proofs.
+#
+# The records already exist. They were created by devantler-tech/cloudflare's
+# OpenTofu, and external-dns takes them over through ownership records that
+# repository adds once, so nothing is recreated. Every target is written exactly
+# as Cloudflare stores it, TXT quotes included, so that takeover changes no value.
+# A record without recordTTL keeps Cloudflare's automatic TTL.
+#
+# The platform's restrict-explicit-dns-records policy admits exactly this
+# endpoint list, in this tenant's namespace and under this name.
+apiVersion: externaldns.k8s.io/v1alpha1
+kind: DNSEndpoint
+metadata:
+  name: zone
+spec:
+  endpoints:
+    # The apex follows www to the platform gateway, through Cloudflare's proxy.
+    - dnsName: devantler.tech
+      recordType: CNAME
+      targets:
+        - www.devantler.tech
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "true"
+    # Mail for the domain goes to the company mail server.
+    - dnsName: devantler.tech
+      recordTTL: 3600
+      recordType: MX
+      targets:
+        - 10 mail.devantler.tech
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    # No server sends with the domain itself as the envelope domain, and Apple
+    # verifies the domain for Apple Business.
+    - dnsName: devantler.tech
+      recordTTL: 3600
+      recordType: TXT
+      targets:
+        - '"v=spf1 -all"'
+        - '"apple-domain=e9xblGFwUZq601pe"'
+        - '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    # Mail that fails DMARC is quarantined; aggregate reports go to Cloudflare.
+    - dnsName: _dmarc.devantler.tech
+      recordType: TXT
+      targets:
+        - '"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    # KSail's documentation on GitHub Pages.
+    - dnsName: ksail.devantler.tech
+      recordType: CNAME
+      targets:
+        - devantler-tech.github.io
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    # GitHub's organization domain verification.
+    - dnsName: _gh-devantler-tech-o.devantler.tech
+      recordType: TXT
+      targets:
+        - '"05ddf7694b"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    # GitHub Pages domain verification, for the personal account and the
+    # organization.
+    - dnsName: _github-pages-challenge-devantler.devantler.tech
+      recordType: TXT
+      targets:
+        - '"543a342b74e6ce2f3f31b118a5ead2"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    - dnsName: _github-pages-challenge-devantler-tech.devantler.tech
+      recordType: TXT
+      targets:
+        - '"95af3e964364c659e04e4fbc58cce9"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
+    # The Visual Studio Marketplace publisher's domain verification.
+    - dnsName: _visual-studio-marketplace-devantler.devantler.tech
+      recordType: TXT
+      targets:
+        - '"e403e2c7-8fd4-4721-847b-23a083f773a6"'
+      providerSpecific:
+        - name: cloudflare/proxied
+          value: "false"
