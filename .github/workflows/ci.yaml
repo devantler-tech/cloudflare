@@ -54,7 +54,7 @@ jobs:
       actions: read
     steps:
       - name: ✅ Aggregate job checks
-        uses: devantler-tech/.github/actions/aggregate-job-checks@2241107573fc6e7b90e025b5eb7ceb6991cd27fe # v24.0.5
+        uses: devantler-tech/.github/actions/aggregate-job-checks@24ff2e26780b91e3cccd9c3fcfb1951f1dd1790c # v26.10.5
         with:
           check-workflow-startup: "true"
           job-results: >-
