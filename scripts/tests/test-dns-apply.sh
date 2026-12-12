@@ -336,7 +336,7 @@ declares mail_dmarc name '"_dmarc.devantler.tech"'
 declares mail_dmarc type '"TXT"'
 declares mail_dmarc content '"\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""'
 # iCloud neither receives nor sends for the domain, in any case or position.
-if sed -E 's/(^|[[:space:]])#.*//' "$root"/*.tf | grep -qi 'icloud'; then
+if grep -qi 'icloud' < <(sed -E 's/(^|[[:space:]])#.*//' "$root"/*.tf); then
   need 'no record names iCloud'
 fi
 # A record the list retires is no longer declared, so a later retirement of
