@@ -11,6 +11,22 @@ exist before the Kubernetes platform, Flux, or Crossplane can start. It manages
 the account boundary, the primary zone, bootstrap DNS, R2 buckets and lifecycle
 rules, and scoped Cloudflare service tokens with OpenTofu.
 
+This repository is becoming a Crossplane GitOps platform tenant
+([ADR 0003](docs/adr/0003-the-repository-becomes-the-crossplane-tenant.md)).
+`deploy/` holds what the platform applies: the zone's DNS records as an
+external-dns `DNSEndpoint`, and `provider-cloudflare` managed resources. Each
+object moves from OpenTofu to `deploy/` by adoption, never by recreation. A
+managed resource stays Observe-only until OpenTofu can no longer write it: until
+the change that deletes the OpenTofu apply workflows has merged with no apply
+queued or running. DNS records move one record set at a time through the
+runbook's handover instead, and every handover finishes first (ADR 0003, decisions 5 and 6).
+Never write a zone or account ID, a token scope or an IP condition into
+`deploy/`: those come from OpenBao. A changed record in
+`deploy/dns-endpoint.yaml` needs the platform's `restrict-explicit-dns-records`
+allow-list changed first. CI validates `deploy/` against the provider release
+and the external-dns `DNSEndpoint` CRD the platform runs
+(`scripts/validate-crossplane-schemas.sh` and its self-test).
+
 Platform-specific consumers stay in `devantler-tech/platform`: ExternalSecrets,
 external-dns, cert-manager issuers, backup destinations, egress, admission
 policy, and the capabilities granted to tenants.

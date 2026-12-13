@@ -1,0 +1,38 @@
+---
+# devantler.tech's bot settings. Every one of them is off, so visitors get
+# exactly the bytes the origin serves, and each site states its crawler policy
+# in its own robots.txt:
+#
+# - Bot Fight Mode injects the JavaScript Detections script on every page; on
+#   the Free plan it cannot be turned off separately. It can also challenge the
+#   platform's API and sign-in traffic, which sign-in protects instead.
+# - AI Labyrinth (crawlerProtection) adds hidden honeypot links to pages.
+# - The AI training crawler policy (aiTraining) answered AI crawlers with 403 at
+#   the edge, although the site's robots.txt allows every crawler, and "Block
+#   AI bots" (aiBotsProtection) stays off.
+#
+# Every other bot setting is not managed and keeps its live value.
+#
+# Until the provider's view is checked against this file, it only observes
+# (managementPolicies): it changes nothing. The external name is the zone's
+# name, which an observed resource needs set by hand. There is no API to
+# delete or reset the configuration: deleting this resource leaves it as it is.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: BotManagement
+metadata:
+  name: devantler-tech
+  annotations:
+    crossplane.io/external-name: devantler.tech
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    fightMode: false
+    enableJs: false
+    crawlerProtection: disabled
+    aiBotsProtection: disabled
+    aiTraining: disabled

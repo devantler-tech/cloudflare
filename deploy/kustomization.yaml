@@ -1,0 +1,13 @@
+---
+# What the platform applies for this tenant: the zone's DNS records, which the
+# platform's external-dns publishes, and the Crossplane managed resources
+# provider-cloudflare reconciles. Each release publishes this directory, and
+# only this directory, as the signed manifests artifact, and the platform's Flux
+# Kustomization builds this file at the artifact root. List each manifest file
+# under `resources`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - dns-endpoint.yaml
+  - zone-settings.yaml
+  - bot-management.yaml

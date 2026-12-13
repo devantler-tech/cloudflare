@@ -405,7 +405,13 @@ dispatch a plan to see what is still pending.
 To hand records to external-dns without a gap, move a whole record set at once:
 every record with the same name and type, such as all the apex TXT records.
 Its `DNSEndpoint` entries must already be live, because external-dns deletes a
-record it owns that no source declares. Then take three changes. Apply each only
+record it owns that no source declares. They must match the live records
+exactly, TTL included: external-dns gives a record set one TTL, so first make
+the TTLs in a set equal through an ordinary DNS change. Never hand over the apex
+CNAME, and never create its ownership record. external-dns discards a CNAME
+whose name also has other record types it manages, and deletes it once it owns
+it. The apex CNAME stays in `dns.tf` until a `provider-cloudflare` `DNSRecord`
+adopts it (ADR 0003, decision 2). Then take three changes. Apply each only
 after the previous apply has finished and no older apply is queued or running
 (ADR 0003, decision 6):
 
@@ -621,6 +627,33 @@ import the protected bucket using a temporary local state (the
 remote state object from the encrypted recovery copy that step 10 creates and
 every apply refreshes.
 Never create a second authoritative state lineage.
+
+## The Crossplane provider's token
+
+`provider-cloudflare` signs in with one account API token, `provider-cloudflare`. Nothing in
+Git can create it, because the provider needs it before it can create anything (ADR 0003,
+Bootstrap and recovery). The account owner keeps it by hand:
+
+1. **Mint it.** In the dashboard, go to **Manage Account → API Tokens → Create Token →
+   Custom token** and name it `provider-cloudflare`. Give it only the Read permissions that the
+   provider's README lists for the kinds in `deploy/`, with its zone resources limited to the
+   zone. Its exact permissions stay out of Git (ADR 0003, decision 3).
+2. **Put it in custody.** Store its value in OpenBao at `infrastructure/cloudflare/provider`,
+   key `api_token`, and nowhere else. It is an ordinary service key: only the provider in the
+   cluster uses it, and its recovery path is the dashboard, so it needs no copy outside the
+   cluster (ADR 0003, Bootstrap and recovery). The platform's ExternalSecret builds the
+   provider's Secret from it. Its definition joins it there in the change that adopts the
+   token as an `AccountToken`.
+3. **Widen it once.** After the change that deletes the OpenTofu apply workflows has merged
+   (decision 5), edit the token to the Edit permissions of the same kinds. Editing keeps its
+   value, so nothing else changes.
+
+If the token leaks or its value is lost, including with OpenBao's data after a full platform
+outage, **Roll** it in the dashboard and overwrite `api_token` in OpenBao. A rolled token keeps
+its permissions, and the old value stops working at once. Never mint a second token instead: a
+new token leaves the leaked one working. Only if the token was deleted, mint it again as in
+step 1, with the Edit permissions once step 3 has happened, and store its value as in step 2.
+The ExternalSecret picks up the new value within its refresh interval.
 
 
 ## Repository recovery custody

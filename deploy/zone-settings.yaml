@@ -1,0 +1,51 @@
+---
+# Zone settings of devantler.tech that differ from Cloudflare's defaults.
+# provider-cloudflare finds the zone by name, so no zone ID is written down.
+#
+# Until the provider's view of each setting is checked against this file, it
+# only observes (managementPolicies): it changes nothing. The external name is
+# the setting's ID, which an observed resource needs set by hand.
+#
+# There is no API to delete or reset a zone setting: deleting one of these
+# resources leaves the setting at its last value.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: ZoneSetting
+metadata:
+  name: email-obfuscation
+  annotations:
+    crossplane.io/external-name: email_obfuscation
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    settingId: email_obfuscation
+    # Email Address Obfuscation replaces mailto links with a JavaScript decoder,
+    # which hides the published contact address from visitors without
+    # JavaScript, and the business site forbids injected scripts.
+    value: "off"
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: ZoneSetting
+metadata:
+  name: nel
+  annotations:
+    crossplane.io/external-name: nel
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    settingId: nel
+    # Network Error Logging makes visitors' browsers store a reporting policy for
+    # seven days and send failed-connection reports to Cloudflare. Off,
+    # responses stop setting that policy, which removes it as a consent question
+    # under the Danish cookie order (BEK 1148/2011).
+    value:
+      enabled: false
