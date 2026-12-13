@@ -39,6 +39,19 @@ jobs:
       - name: Validate repository
         run: scripts/test.sh
 
+      - name: Validate private recovery source delegation
+        run: |
+          fixture=$(mktemp -d)
+          trap 'rm -rf -- "$fixture"' EXIT
+          printf 'Filename Type Size Used Priority\n' >"$fixture/swaps"
+          printf 'core.%%p\n' >"$fixture/core-pattern"
+          sudo -n unshare --net --mount --propagation private /bin/bash -s -- "$fixture" "$(id -un)" "$PATH" <<'LINUX_FIXTURE'
+          set -euo pipefail
+          mount --bind "$1/swaps" /proc/swaps
+          mount --bind "$1/core-pattern" /proc/sys/kernel/core_pattern
+          runuser --user "$2" -- env "PATH=$3" bash scripts/tests/test-r2-recovery-source-lease.sh
+          LINUX_FIXTURE
+
   # Checks every field of deploy/ against the schema of the provider release the
   # Platform runs and the DNSEndpoint CRD of the external-dns release it runs, and
   # fails on a kind no schema covers.

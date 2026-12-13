@@ -1,0 +1,59 @@
+# Delegate Cloudflare R2 reads for a recovery generation
+
+The independent publisher uses the approved Platform source plan to collect
+one OpenBao snapshot, its matching unseal copy and the selected mail backup.
+The Cloudflare broker prepares a short-lived read-only credential for that
+collection. The restore runner retrieves the published generation from its
+independently held copy during an outage.
+[Platform recovery runbook](https://github.com/devantler-tech/platform/pull/7592)
+
+## Review the scope
+
+Use the same private source plan that the Platform collector will receive.
+Choose a lease duration that fits the approved collection window and the
+expected time to copy the encrypted Kopia repository.
+
+```sh
+bash scripts/r2-recovery-source-lease.sh render "$SOURCE_PLAN" "$LEASE_SECONDS"
+```
+
+The offline output includes a digest and the proposed provider request.
+Review the account, bucket, read-only permission, lifetime, two exact backup
+receipt paths, exact Raft snapshot path, unseal inventory prefix and mail
+Kopia repository prefix. Approve the exact scope digest and expected
+provider charges. Use an existing parent token scoped to object reads in
+the approved bucket. Changing the parent permission or creating an
+additional credential requires separate approval.
+[Cloudflare temporary R2 credentials](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/)
+
+## Hand the lease to the publisher
+
+On the approved independent Linux publisher, create an owner-only directory
+on its private tmpfs. The existing private credential store supplies
+a JSON record on descriptor 4 with the Cloudflare API bearer, the
+parent R2 access key ID and the existing Kopia repository password, under
+`api_token`, `parent_access_key_id` and `kopia_password`. Supply that
+descriptor directly from the credential store. Keep the parent material
+out of the agent's invocation and output.
+
+```sh
+RECOVERY_R2_MINT_APPROVED=yes bash scripts/r2-recovery-source-lease.sh mint \
+  "$SOURCE_PLAN" "$LEASE_SECONDS" "$APPROVED_SCOPE_SHA256" "$PRIVATE_TMPFS_DIR" 4<&"$PARENT_LEASE_FD"
+```
+
+`R2_RECOVERY_SOURCE=LEASE_READY` confirms a mode-`0600`
+`r2-source-lease.json` in the supplied directory. The credential broker
+hands that file to the Platform collector as descriptor 4. Remove it after
+the collector exits. Keep the CLI response and raw request private.
+
+The synthetic fixture verifies the exact provider request, expiry, private
+handoff and refusal before provider contact when approval or the digest is
+missing. A local integration passed the broker handoff to the Platform
+collector and used native Kopia to recover the earlier selected synthetic
+mailbox message.
+
+Before using the live path, verify the existing parent permission
+and test that the temporary lease can enumerate its two approved prefixes,
+read the exact objects and cannot read another prefix or write an isolated
+test object. Exercise the expired-lease denial under the same rehearsal
+approval. [Cloudflare temporary credential API](https://developers.cloudflare.com/api/r2/temporary-credentials/methods/create/)

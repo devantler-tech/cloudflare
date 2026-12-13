@@ -23,3 +23,7 @@ before relying on the archive.
 
 The normal owner review and separate activation approval apply to any account
 or bucket change. [Cloudflare bucket locks](https://developers.cloudflare.com/r2/buckets/bucket-locks/) · [Replacement API](https://developers.cloudflare.com/api/r2/buckets/locks/methods/replace/)
+
+The independent publisher uses a [separately approved read-only source
+lease](../../docs/runbooks/recovery-source-lease.md) to collect a generation
+before publishing it to the retained archive.
