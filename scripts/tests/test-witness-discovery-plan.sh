@@ -73,6 +73,14 @@ reject retire '.resource_changes += [{address:"cloudflare_dns_record.primary",ch
 reject retire '.resource_changes += [.resource_changes[1]]' 'a duplicate domain resource'
 reject retire '.variables.r2_buckets.value["world-at-ruin-witness-discovery"].retention_lock_days = 90' 'an object retention lock'
 
+diagnostics=$(plan provision | jq '
+  .resource_drift = [{address:"example.private.drift"}]
+  | .resource_changes[1].change.after.enabled = true
+  | .resource_changes += [{address:"example.private.replacement", change:{actions:["delete","create"]}}]
+' | jq -rs --arg account "$account" --arg operation provision --arg diagnostics true \
+  -f "$root/scripts/check-witness-discovery-plan.jq")
+[[ $diagnostics == $'resource-drift\ndomain-change\nchange-scope' ]]
+
 retire_drift='
   .resource_drift = [(.resource_changes[1] | .change |= {actions, before:.after, after:.before})]
 '

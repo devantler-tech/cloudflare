@@ -58,25 +58,39 @@ def correct_declaration:
     and (.witness_discovery_public // false) == public)
   and .variables.r2_lifecycle_rules.value[bucket] == null;
 
-def correct_changes:
+def failed_change_checks:
   address("cloudflare_r2_bucket"; "buckets") as $bucket_address
   | address("cloudflare_r2_managed_domain"; "witness_discovery") as $domain_address
   | address("cloudflare_r2_bucket_lock"; "retention") as $lock_address
   | address("cloudflare_r2_bucket_lifecycle"; "rules") as $lifecycle_address
-  | type == "array"
-  and ([.[] | select(.address == $bucket_address)] | length == 1 and (.[0] | correct_bucket))
-  and ([.[] | select(.address == $domain_address)] | length == 1 and (.[0] | correct_domain))
-  and all(.[];
-    (.address | type == "string")
-    and .address != $lock_address and .address != $lifecycle_address
-    and .previous_address == null and .change.importing == null
-    and (.address == $bucket_address or .address == $domain_address or unchanged));
+  | if type != "array" then ["resource-changes"]
+    else [
+      (if [.[] | select(.address == $bucket_address)] | length == 1 and (.[0] | correct_bucket)
+       then empty else "bucket-change" end),
+      (if [.[] | select(.address == $domain_address)] | length == 1 and (.[0] | correct_domain)
+       then empty else "domain-change" end),
+      (if all(.[];
+        (.address | type == "string")
+        and .address != $lock_address and .address != $lifecycle_address
+        and .previous_address == null and .change.importing == null
+        and (.address == $bucket_address or .address == $domain_address or unchanged))
+       then empty else "change-scope" end)
+    ] end;
 
-($operation == "provision" or $operation == "publish" or $operation == "retire")
-and ($account | test("\\A[0-9a-f]{32}\\z"))
-and length == 1
-and (.[0] |
-  type == "object" and (.format_version | test("\\A1\\.[0-9]+\\z")) and .errored == false
-  and (.resource_drift | allowed_drift)
-  and (.deferred_changes | . == null or . == [])
-  and correct_declaration and (.resource_changes | correct_changes))
+def failed_checks:
+  if (["provision", "publish", "retire"] | index($operation)) == null
+      or ($account | test("\\A[0-9a-f]{32}\\z") | not) then ["guard-input"]
+  elif length != 1 then ["plan-envelope"]
+  else .[0] |
+    if type != "object" or ((.format_version // "") | test("\\A1\\.[0-9]+\\z") | not)
+        or .errored != false then ["plan-envelope"]
+    else [
+      (if .resource_drift | allowed_drift then empty else "resource-drift" end),
+      (if .deferred_changes | . == null or . == [] then empty else "deferred-changes" end),
+      (if correct_declaration then empty else "declaration" end)
+    ] + (.resource_changes | failed_change_checks)
+    end
+  end;
+
+failed_checks
+| if $ARGS.named.diagnostics == "true" then .[] else length == 0 end
