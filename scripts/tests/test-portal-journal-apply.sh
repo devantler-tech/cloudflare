@@ -196,9 +196,21 @@ case "$method $url" in
     jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-witness",enabled:$enabled}}' >"$output"
     printf 200
     ;;
-  "GET $prefix/r2/buckets/portal-rehearsal-control/lock"|"GET $prefix/r2/buckets/portal-rehearsal-control/lifecycle")
+  "GET $prefix/r2/buckets/portal-rehearsal-control/lock")
     [[ $header == 'cf-r2-jurisdiction: eu' ]]
     printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    printf 200
+    ;;
+  "GET $prefix/r2/buckets/portal-rehearsal-control/lifecycle")
+    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    case $(cat "$base/scenario") in
+      control-omitted-lifecycle) result='{}' ;;
+      control-null-lifecycle) result='{"rules":null}' ;;
+      control-malformed-lifecycle) result='{"rules":[{}]}' ;;
+      control-expiring-lifecycle) result='{"rules":[{"enabled":true,"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":60}}}]}' ;;
+      *) result='{"rules":[]}' ;;
+    esac
+    jq -nc --argjson result "$result" '{success:true,errors:[],result:$result}' >"$output"
     printf 200
     ;;
   "GET $prefix/r2/buckets/portal-rehearsal-control/domains/managed")
@@ -514,6 +526,14 @@ run_phase control-recovered recover "$control_receipt" "$scratch/after.json" || 
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/control-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
+run_phase control-omitted-lifecycle recover "$control_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
+require_no_apply
+verify_capture "$scratch/control-omitted-lifecycle/recovered" "$scratch/after.json" "$scratch/desired.json"
+for case_name in control-null-lifecycle control-malformed-lifecycle control-expiring-lifecycle; do
+  require_refusal live-protection "$case_name" recover "$control_receipt" "$scratch/after.json"
+  require_no_apply
+done
 require_refusal live-protection public-control recover "$control_receipt" "$scratch/after.json"
 require_no_apply
 require_refusal live-protection custom-control recover "$control_receipt" "$scratch/after.json"

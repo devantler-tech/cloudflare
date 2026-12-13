@@ -110,7 +110,8 @@ portal_journal_live_protection() {
     jq -e '.success==true and (.errors==null or .errors==[]) and .result.domains==[]' \
       "$custom_domains" >/dev/null 2>&1 || return 1
   fi
-  jq -e '.result.rules | type=="array" and all(.[];
+  jq -e '.result | (if has("rules") then .rules else [] end) |
+    type=="array" and all(.[];
     (.enabled|type=="boolean") and (.enabled==false or .deleteObjectsTransition==null))' \
     "$lifecycle" >/dev/null 2>&1
 }
