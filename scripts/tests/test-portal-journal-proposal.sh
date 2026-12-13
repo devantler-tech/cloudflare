@@ -337,6 +337,7 @@ if run_proposal public-witness-plan witness-discovery; then
   exit 1
 fi
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out"
+grep -qx 'CLOUDFLARE_WITNESS_PLAN_CHECK=FAILED check=domain-change' "$scratch/run.out"
 [[ ! -e "$scratch/result-public-witness-plan" ]]
 if run_proposal unknown-profile archive; then
   printf '%s\n' 'FAIL: planner accepted a bucket without a reviewed profile' >&2
