@@ -30,7 +30,10 @@ stage=recipient
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
   -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop
 IFS= read -r recipient < "$RECIPIENT_FILE" || stop
-[[ $recipient =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$ ]] || stop
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=scripts/state-recovery-common.sh
+source "$root/scripts/state-recovery-common.sh"
+recovery_recipient_valid "$recipient" || stop
 cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop
 stage=credential
 [[ -n ${CLOUDFLARE_API_TOKEN:-} ]] || stop
@@ -38,7 +41,6 @@ provider_token=$CLOUDFLARE_API_TOKEN
 unset CLOUDFLARE_API_TOKEN
 [[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop
 for tool in jq curl age shasum; do command -v "$tool" >/dev/null 2>&1 || stop; done
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 scratch=$(mktemp -d)
 printf 'recipient validation\n' | age -r "$recipient" -o "$scratch/probe.age" 2>/dev/null || stop
 

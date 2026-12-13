@@ -4,8 +4,13 @@ repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 umask 077
-age-keygen -o "$scratch/identity" 2>/dev/null
-age-keygen -o "$scratch/wrong-identity" 2>/dev/null
+case ${1:-classic} in
+  classic) pq=false ;;
+  pq) pq=true ;;
+  *) exit 2 ;;
+esac
+age-keygen "-pq=$pq" -o "$scratch/identity" 2>/dev/null
+age-keygen "-pq=$pq" -o "$scratch/wrong-identity" 2>/dev/null
 mkdir "$scratch/root" "$scratch/root/.github"
 age-keygen -y "$scratch/identity" > "$scratch/root/.github/dns-recovery-recipient.txt"
 printf '%s\n' '{"version":4,"terraform_version":"1.12.6","serial":7,"lineage":"12345678-1234-1234-1234-123456789abc","outputs":{"fixture":{"sensitive":true,"type":"string","value":"SYNTHETIC_STATE_SECRET"}},"resources":[{"mode":"managed","type":"cloudflare_zone","name":"primary","instances":[{"attributes":{"name":"example.invalid","account":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}]}]}' > "$scratch/state.json"
@@ -70,11 +75,14 @@ done
 refuse bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/recipient-lie" --identity-file "$scratch/wrong-identity"
 # Ordinary SOPS identity stores can hold several independent identities. Select
 # only the reviewed one, even when an unrelated key could decrypt a lying file.
-cat "$scratch/wrong-identity" "$scratch/identity" > "$scratch/multiple-identities"
+other_pq=true
+if [[ "$pq" == true ]]; then other_pq=false; fi
+age-keygen "-pq=$other_pq" -o "$scratch/other-profile" 2>/dev/null
+cat "$scratch/other-profile" "$scratch/wrong-identity" "$scratch/identity" > "$scratch/multiple-identities"
 bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/package" --identity-file "$scratch/multiple-identities" > "$scratch/result" 2>&1
 grep -qx 'CLOUDFLARE_STATE_RECOVERY=VERIFIED scope=authenticated-files' "$scratch/result"
 refuse bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/recipient-lie" --identity-file "$scratch/multiple-identities"
-cat "$scratch/identity" "$scratch/wrong-identity" > "$scratch/reversed-identities"
+cat "$scratch/identity" "$scratch/wrong-identity" "$scratch/other-profile" > "$scratch/reversed-identities"
 bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/package" --identity-file "$scratch/reversed-identities" > "$scratch/result" 2>&1
 grep -qx 'CLOUDFLARE_STATE_RECOVERY=VERIFIED scope=authenticated-files' "$scratch/result"
 cat "$scratch/identity" "$scratch/identity" > "$scratch/duplicate-identities"
