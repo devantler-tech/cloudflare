@@ -29,8 +29,8 @@ jq -e --arg recipient "$recipient" '
   (.serial|type=="number" and .>=0 and .<9007199254740992 and .==floor) and
   all(.accountIdSha256,.zoneNameSha256,.stateCiphertextSha256,.configurationCiphertextSha256,.statePlaintextSha256,.configurationPlaintextSha256; type=="string" and test("^[a-f0-9]{64}$"))
 ' "$manifest" >/dev/null 2>&1 || state_fail manifest
-state_cipher "$package/state.json.age" "$(jq -er .stateCiphertextSha256 "$manifest")"
-state_cipher "$package/configuration.json.age" "$(jq -er .configurationCiphertextSha256 "$manifest")"
+state_cipher "$package/state.json.age" "$(jq -er .stateCiphertextSha256 "$manifest")" "$recipient"
+state_cipher "$package/configuration.json.age" "$(jq -er .configurationCiphertextSha256 "$manifest")" "$recipient"
 if [[ $# == 2 ]]; then printf '%s\n' 'CLOUDFLARE_STATE_RECOVERY=CHECKED verification=required'; exit 0; fi
 identity=$4
 [[ "$identity" == /* && -f "$identity" && ! -L "$identity" ]] || state_fail identity

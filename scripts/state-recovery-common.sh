@@ -32,36 +32,60 @@ state_payloads() {
     $zones[0].instances[0].attributes.account.id==$configuration[0].account_id
   ' "$1" >/dev/null 2>&1 || state_fail configuration-binding
 }
+recovery_recipient_valid() {
+  local recipient=$1
+  [[ $recipient =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$ ]] ||
+    [[ ${#recipient} == 1959 && $recipient =~ ^age1pq1[023456789acdefghjklmnpqrstuvwxyz]+$ ]]
+}
+
+recovery_cipher_header_valid() {
+  local file=$1 size=$2 recipient=${3:-} magic stanza wrapped mac stanza_arg
+  { IFS= read -r magic && IFS= read -r stanza && IFS= read -r wrapped && IFS= read -r mac; } < "$file" || return 1
+  [[ "$magic" == age-encryption.org/v1 && "$wrapped" =~ ^[A-Za-z0-9+/]{43}$ && "$mac" =~ ^'--- '[A-Za-z0-9+/]{43}$ ]] || return 1
+  case "$stanza" in
+    '-> X25519 '*)
+      [[ $recipient != age1pq1* && "$stanza" =~ ^'-> X25519 '[A-Za-z0-9+/]{43}$ ]] || return 1
+      ;;
+    '-> mlkem768x25519 '*)
+      [[ -z "$recipient" || $recipient == age1pq1* ]] || return 1
+      stanza_arg=${stanza#'-> mlkem768x25519 '}
+      [[ ${#stanza_arg} == 1494 && "$stanza_arg" =~ ^[A-Za-z0-9+/]+$ ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
+  # Include four line endings and require a payload nonce and authentication tag.
+  ((size >= ${#magic} + ${#stanza} + ${#wrapped} + ${#mac} + 4 + 32))
+}
+
 state_recipient() {
   local file="$1/.github/dns-recovery-recipient.txt" recipient
   [[ -d "$1/.github" && ! -L "$1/.github" && -f "$file" && ! -L "$file" ]] || state_fail recipient
   IFS= read -r recipient < "$file" || state_fail recipient
-  if [[ ! "$recipient" =~ ^age1[0-9a-z]{58}$ ]] || ! cmp -s "$file" <(printf '%s\n' "$recipient"); then state_fail recipient; fi
+  if ! recovery_recipient_valid "$recipient" || ! cmp -s "$file" <(printf '%s\n' "$recipient"); then state_fail recipient; fi
   printf '%s' "$recipient"
 }
 state_cipher() {
-  local file=$1 expected=$2 size magic stanza wrapped mac
+  local file=$1 expected=$2 recipient=${3:-} size
   [[ -f "$file" && ! -L "$file" ]] || state_fail file
   size=$(wc -c < "$file")
   [[ "$size" -ge 200 && "$size" -le 33554432 ]] || state_fail ciphertext-size
-  { IFS= read -r magic && IFS= read -r stanza && IFS= read -r wrapped && IFS= read -r mac; } < "$file" || state_fail ciphertext-format
-  [[ "$magic" == age-encryption.org/v1 && "$stanza" =~ ^'-> X25519 '[A-Za-z0-9+/]{43}$ && "$wrapped" =~ ^[A-Za-z0-9+/]{43}$ && "$mac" =~ ^'--- '[A-Za-z0-9+/]{43}$ ]] || state_fail ciphertext-format
+  recovery_cipher_header_valid "$file" "$size" "$recipient" || state_fail ciphertext-format
   [[ $(state_hash "$file") == "$expected" ]] || state_fail checksum
 }
 
 # Stream exactly one native identity through an inherited pipe, never a new
 # key file, shell variable, environment variable or process argument.
 state_identity_stream() {
-  awk -v wanted="$2" '/^AGE-SECRET-KEY-1/ { n++; if (n==wanted) { print; found=1; exit } } END { if (!found) exit 1 }' "$1"
+  awk -v wanted="$2" '/^AGE-SECRET-KEY(-PQ)?-1/ { n++; if (n==wanted) { print; found=1; exit } } END { if (!found) exit 1 }' "$1"
 }
 state_identity_index() {
   local identity=$1 recipient=$2 scratch=$3 count index
   [[ $(wc -c < "$identity") -le 65536 ]] || state_fail identity-store
   # Refuse plugin/SSH/unknown formats before any identity tool can interpret
   # them. Comments are not trusted as a key's public identity.
-  awk '/^[[:space:]]*#/ || /^[[:space:]]*$/ { next } /^AGE-SECRET-KEY-1[A-Z0-9]+$/ { n++; next } { bad=1 } END { if (bad || n<1 || n>32) exit 1 }' "$identity" || state_fail identity-store
+  awk '/^[[:space:]]*#/ || /^[[:space:]]*$/ { next } /^AGE-SECRET-KEY(-PQ)?-1[A-Z0-9]+$/ { n++; next } { bad=1 } END { if (bad || n<1 || n>32) exit 1 }' "$identity" || state_fail identity-store
   age-keygen -y "$identity" > "$scratch/recipients" 2>/dev/null || state_fail identity-recipient
-  count=$(awk '/^AGE-SECRET-KEY-1/ { n++ } END { print n+0 }' "$identity")
+  count=$(awk '/^AGE-SECRET-KEY(-PQ)?-1/ { n++ } END { print n+0 }' "$identity")
   [[ $(wc -l < "$scratch/recipients") -eq "$count" ]] || state_fail identity-store
   index=$(awk -v wanted="$recipient" '$0==wanted { n++; position=NR } END { if (n==1) print position; else exit 1 }' "$scratch/recipients") || state_fail identity-recipient
   # Re-derive the selected line's public identity rather than relying on input

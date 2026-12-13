@@ -18,16 +18,17 @@ for tool in jq curl age; do command -v "$tool" >/dev/null 2>&1 || stop TOOLS_UNA
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR \
   && -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop OUTPUT_OR_RECIPIENT_REFUSED
 recipient=$(cat "$RECIPIENT_FILE")
-[[ $recipient =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$ ]] || stop RECIPIENT_REFUSED
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/state-recovery-common.sh
+source "$script_dir/state-recovery-common.sh"
+recovery_recipient_valid "$recipient" || stop RECIPIENT_REFUSED
+cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop RECIPIENT_REFUSED
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 # Validate the native recipient before contacting the provider.
 printf 'recipient validation\n' | age -r "$recipient" -o "$scratch/probe.age" 2>/dev/null || stop RECIPIENT_REFUSED
 
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=scripts/state-recovery-common.sh
-source "$script_dir/state-recovery-common.sh"
 # shellcheck source=scripts/dns-snapshot-common.sh
 source "$script_dir/dns-snapshot-common.sh"
 collect_dns_snapshot "$scratch"

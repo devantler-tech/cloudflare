@@ -11,6 +11,8 @@ shopt -s dotglob nullglob
 files=("$root/recovery/"*)
 expected_files=2
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/state-recovery-common.sh
+source "$script_dir/state-recovery-common.sh"
 if [[ -e "$root/recovery/state" || -L "$root/recovery/state" ]]; then
   expected_files=$((expected_files + 1))
   bash "$script_dir/check-state-recovery-package.sh" "$root" "$root/recovery/state" >/dev/null 2>&1 || fail state-package
@@ -28,9 +30,9 @@ for file in "$manifest" "$ciphertext" "$recipient_file"; do
 done
 [[ $(wc -l < "$recipient_file") -eq 1 ]] || fail recipient
 IFS= read -r recipient < "$recipient_file" || fail recipient
-[[ "$recipient" =~ ^age1[0-9a-z]{58}$ ]] || fail recipient
+recovery_recipient_valid "$recipient" || fail recipient
 cmp -s "$recipient_file" <(printf '%s\n' "$recipient") || fail recipient
-[[ $(wc -c < "$manifest") -le 2048 ]] || fail manifest-size
+[[ $(wc -c < "$manifest") -le 4096 ]] || fail manifest-size
 # Streaming retains duplicate keys that an ordinary JSON object decoder loses.
 jq --stream -s -e '
   [.[] | select(length == 2) | .[0]] as $paths |
@@ -50,18 +52,8 @@ jq -s -e --arg recipient "$recipient" '
     (.ciphertextSha256 | type == "string" and test("^[0-9a-f]{64}$")))
 ' "$manifest" >/dev/null 2>&1 || fail manifest
 size=$(wc -c < "$ciphertext")
-# A 168-byte header still needs a 16-byte nonce and authentication tag.
 [[ "$size" -ge 200 && "$size" -le 33554432 ]] || fail ciphertext-size
-{
-  IFS= read -r magic && IFS= read -r stanza &&
-    IFS= read -r wrapped && IFS= read -r mac
-} < "$ciphertext" || fail ciphertext-format
-# The producer emits one native X25519 stanza. A magic line alone could prefix
-# plaintext; refuse other stanza profiles rather than claiming they were checked.
-stanza_pattern='^-> X25519 [A-Za-z0-9+/]{43}$'
-mac_pattern='^--- [A-Za-z0-9+/]{43}$'
-[[ "$magic" == age-encryption.org/v1 && "$stanza" =~ $stanza_pattern &&
-  "$wrapped" =~ ^[A-Za-z0-9+/]{43}$ && "$mac" =~ $mac_pattern ]] || fail ciphertext-format
+recovery_cipher_header_valid "$ciphertext" "$size" "$recipient" || fail ciphertext-format
 digest=$(shasum -a 256 "$ciphertext") || fail checksum
 expected=$(jq -er .ciphertextSha256 "$manifest") || fail checksum
 [[ "${digest%% *}" == "$expected" ]] || fail checksum

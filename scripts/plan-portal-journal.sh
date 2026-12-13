@@ -162,10 +162,22 @@ stage=plan
 native local "$scratch/work" init -input=false -lockfile=readonly -no-color >"$scratch/init.log" 2>&1 || stop
 native provider "$scratch/work" plan -input=false -no-color -out=portal-journal.tfplan >"$scratch/plan.log" 2>&1 || stop
 native local "$scratch/work" show -json portal-journal.tfplan >"$scratch/plan.json" 2>"$scratch/show.log" || stop
-stage=boundary
+stage=boundary-size
 [[ $(wc -c <"$scratch/plan.json") -le 16777216 ]] || stop
+stage=boundary-json
 state_unique_json "$scratch/plan.json" || stop
-bucket_provision_plan "$root" "$profile" "$account" "$bucket" "$scratch/plan.json" || stop
+stage=boundary
+if ! bucket_provision_plan "$root" "$profile" "$account" "$bucket" "$scratch/plan.json"; then
+  if [[ $profile == witness-discovery ]]; then
+    jq -rs --arg account "$account" --arg operation provision --arg diagnostics true \
+      -f "$root/scripts/check-witness-discovery-plan.jq" "$scratch/plan.json" 2>/dev/null |
+      while IFS= read -r reason; do
+        printf 'CLOUDFLARE_WITNESS_PLAN_CHECK=FAILED check=%s\n' "$reason" >&2
+      done || true
+  fi
+  stop
+fi
+stage=boundary-count
 jq -e '[.resource_changes[] | select(.change.actions==["create"])] | length==$creates' --argjson creates "$creates" "$scratch/plan.json" >/dev/null 2>&1 || stop
 
 read_state "$scratch/after.json"
