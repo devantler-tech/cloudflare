@@ -1,0 +1,29 @@
+---
+# devantler.tech's apex record: a proxied CNAME that follows www to the
+# platform gateway, which Cloudflare flattens at the apex. external-dns cannot
+# hold it, because the apex also has MX and TXT records (ADR 0003, decision 2),
+# so it is a DNSRecord. `cloudflare_dns_record.apex` in dns.tf still manages it.
+#
+# Until the provider's view is checked against this file, it only observes
+# (managementPolicies): it changes nothing. No external name is set: the
+# provider adopts the zone's one CNAME record at the apex and records its ID as
+# the external name.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: devantler-tech-apex
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    name: devantler.tech
+    type: CNAME
+    content: www.devantler.tech
+    ttl: 1
+    proxied: true
+    comment: Follows www to the platform gateway
+    flattenCname: false
