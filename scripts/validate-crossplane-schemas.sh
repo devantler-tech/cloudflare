@@ -25,7 +25,7 @@
 set -euo pipefail
 
 PACKAGE="ghcr.io/devantler-tech/provider-cloudflare"
-PLATFORM_PROVIDER_MANIFEST="${PLATFORM_PROVIDER_MANIFEST:-https://raw.githubusercontent.com/devantler-tech/platform/main/k8s/providers/hetzner/infrastructure/crossplane/provider-cloudflare.yaml}"
+PLATFORM_PROVIDER_MANIFEST="${PLATFORM_PROVIDER_MANIFEST:-https://raw.githubusercontent.com/devantler-tech/platform/main/k8s/bases/infrastructure/crossplane/provider-cloudflare.yaml}"
 PLATFORM_EXTERNAL_DNS_RELEASE="${PLATFORM_EXTERNAL_DNS_RELEASE:-https://raw.githubusercontent.com/devantler-tech/platform/main/k8s/bases/infrastructure/external-dns/helm-release.yaml}"
 
 crossplane="${1:-}"
