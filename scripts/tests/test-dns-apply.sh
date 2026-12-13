@@ -5,7 +5,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 # 1. Every unreviewed dispatch stops before credentials, state or provider access.
-for scenario in ref actor repository event attempt runner workflow confirmation plan-recover mode; do
+for scenario in ref actor repository event attempt runner workflow confirmation plan-recover mode scope; do
   (
     export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
     export GITHUB_ACTOR=devantler GITHUB_REPOSITORY=devantler-tech/cloudflare
@@ -24,6 +24,7 @@ for scenario in ref actor repository event attempt runner workflow confirmation 
       confirmation) DNS_MODE=plan ;;
       plan-recover) DNS_MODE=plan CONFIRMATION=PLAN_DNS DNS_PHASE=recover ;;
       mode) DNS_MODE=destroy ;;
+      scope) export DNS_SCOPE=unknown ;;
     esac
     rc=0
     bash "$root/scripts/apply-dns.sh" "$root" > "$scratch/refusal" 2>&1 || rc=$?
@@ -304,6 +305,41 @@ printf '%s\n' "$noop_import" | plan | check
   grep -Fq -- '--slurpfile retirements "$retirements"' "$root/scripts/apply-dns.sh"; }
 printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
 printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never replaced'
+
+# The rehearsal prerequisite allows only the reviewed TTL repair and the
+# state refresh for the zone settings that already match their declaration.
+apple_before='{"id":"0000000000000000000000000000000e","name":"devantler.tech","type":"TXT","proxied":false,"content":"fictional-verification","ttl":1,"modified_on":"before"}'
+apple_after=$(jq -c '.ttl=3600 | del(.modified_on)' <<<"$apple_before")
+ttl_change=$(change cloudflare_dns_record.apple_business_verification cloudflare_dns_record '["update"]' "$apple_before" "$apple_after" null |
+  jq -c '.change.after_unknown.modified_on=true')
+bot_before=$(jq -cn --arg zone "$zone" '{zone_id:$zone,fight_mode:false,ai_bots_migration_opt_out:false}')
+bot_after=$(jq -c '.ai_bots_migration_opt_out=true' <<<"$bot_before")
+bot_drift=$(change cloudflare_bot_management.primary cloudflare_bot_management '["update"]' "$bot_before" "$bot_after" null)
+bot_noop=$(change cloudflare_bot_management.primary cloudflare_bot_management '["no-op"]' "$bot_after" "$bot_after" null)
+reconciliation=$(printf '%s\n' "$ttl_change" "$bot_noop" |
+  jq -cs --argjson drift "$bot_drift" '{format_version:"1.2",errored:false,resource_changes:.,resource_drift:[$drift]}')
+reconcile() { jq -es --arg phase "$1" -f "$root/scripts/check-dns-rehearsal-reconciliation.jq" >/dev/null; }
+reconcile change <<<"$reconciliation"
+jq 'del(.resource_drift)' <<<"$reconciliation" | reconcile change
+jq '.resource_changes[0].change |= (.actions=["no-op"] | .before=.after | .after_unknown={})' \
+  <<<"$reconciliation" > "$scratch/remaining-drift.json"
+jq 'del(.resource_drift)' "$scratch/remaining-drift.json" | reconcile converged
+if jq 'del(.resource_drift, .resource_changes[0])' "$scratch/remaining-drift.json" | reconcile converged; then exit 1; fi
+if reconcile converged < "$scratch/remaining-drift.json"; then exit 1; fi
+for mutation in '.errored=true' '.deferred_changes=[{}]' '.complete=false' \
+  '.resource_changes[0].address="cloudflare_dns_record.other"' '.resource_changes[0].change.after.ttl=7200' \
+  '.resource_changes[0].change.after.content="another-value"' '.resource_changes[0].change.after_unknown.content=true' \
+  '.resource_changes[0].change.importing={id:"new-id"}' '.resource_changes[0].previous_address="cloudflare_dns_record.other"' \
+  '.resource_changes[1].change.actions=["update"]' '.resource_changes[1].change.before.fight_mode=true' \
+  '.resource_drift[0].change.after.zone_id="other-zone"' '.resource_drift[0].change.after.fight_mode=true' \
+  '.resource_drift += [.resource_drift[0]]' '.resource_drift[0].address="cloudflare_r2_bucket.unrelated"' \
+  '.output_changes.example={actions:["update"]}'; do
+  if jq "$mutation" <<<"$reconciliation" | reconcile change; then
+    printf 'FAIL: rehearsal DNS gate admitted %s\n' "$mutation" >&2
+    exit 1
+  fi
+done
+printf '%s\n' 'PASS: the rehearsal prerequisite allows only its TTL repair and verifies drift-free recovery'
 
 # 4. The declared mail records are the ones the company Email depends on: the
 # domain's mail goes to the platform's mail server alone (platform#5481).

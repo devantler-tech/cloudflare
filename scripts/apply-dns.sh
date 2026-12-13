@@ -27,12 +27,14 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 2' INT TERM
+scope=${DNS_SCOPE:-reviewed-changes}
 [[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
   ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
   ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_ACTOR:-} == devantler &&
   ${GITHUB_RUN_ATTEMPT:-} == 1 && ${RUNNER_ENVIRONMENT:-} == github-hosted &&
   ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/dns-apply.yaml@refs/heads/main &&
   ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ &&
+  ( $scope == reviewed-changes || $scope == portal-rehearsal ) &&
   ( ( ${DNS_MODE:-} == plan && ${CONFIRMATION:-} == PLAN_DNS && ${DNS_PHASE:-} == change ) ||
     ( ${DNS_MODE:-} == apply && ${CONFIRMATION:-} == APPLY_DNS &&
       ( ${DNS_PHASE:-} == change || ${DNS_PHASE:-} == recover ) ) ) ]] || stop
@@ -107,6 +109,21 @@ plan_json() {
   tf local show -json "$name.tfplan" > "$scratch/evidence/$name.json" 2> "$scratch/evidence/$name-show.log" || return 1
   state_unique_json "$scratch/evidence/$name.json"
 }
+check_rehearsal_scope() {
+  jq -es --arg phase "$2" -f "$root/scripts/check-dns-rehearsal-reconciliation.jq" \
+    "$scratch/evidence/$1.json" >/dev/null 2>&1 || stop
+  printf 'CLOUDFLARE_DNS_REHEARSAL_SCOPE=VERIFIED phase=%s\n' "$2"
+}
+verify_convergence() {
+  local name=$1
+  if [[ $scope == portal-rehearsal ]]; then
+    plan_json "$name" || stop
+    check_rehearsal_scope "$name" converged
+  else
+    tf provider plan -input=false -lock-timeout=0s -detailed-exitcode -no-color \
+      > "$scratch/evidence/$name-plan.log" 2>&1 || stop
+  fi
+}
 # Encrypt the current state with the unchanged configuration as one package.
 capture() {
   local name=$1
@@ -155,7 +172,7 @@ else
   stage=recovery-capture
   capture recovered || stop
   stage=fresh-plan
-  tf provider plan -input=false -lock-timeout=0s -detailed-exitcode -no-color > "$scratch/evidence/fresh-plan.log" 2>&1 || stop
+  verify_convergence fresh
   unset root_token
   exit 0
 fi
@@ -223,6 +240,10 @@ state_unique_json "$retirements" || stop
 bash "$root/scripts/assert-no-destructive-plan.sh" "$scratch/evidence/change.json" "$retirements" > "$scratch/evidence/destructive.log" 2>&1 || stop
 jq -e --slurpfile imports "$scratch/evidence/imports.json" --slurpfile snapshot "$scratch/evidence/snapshot.json" --slurpfile handover "$handover" \
   --slurpfile retirements "$retirements" -f "$root/scripts/check-dns-plan.jq" "$scratch/evidence/change.json" >/dev/null 2>&1 || stop
+if [[ $scope == portal-rehearsal ]]; then
+  stage=rehearsal-scope
+  check_rehearsal_scope change change
+fi
 if [[ $DNS_MODE == plan ]]; then unset root_token; exit 0; fi
 stage=before-capture
 capture before || stop
@@ -246,5 +267,5 @@ stage=apply
 [[ $apply_rc == 0 ]] || stop
 stage=convergence
 rm "$scratch/work/imports.tf"
-tf provider plan -input=false -lock-timeout=0s -detailed-exitcode -no-color > "$scratch/evidence/convergence-plan.log" 2>&1 || stop
+verify_convergence convergence
 unset root_token
