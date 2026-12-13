@@ -652,8 +652,8 @@ If the token leaks or its value is lost, including with OpenBao's data after a f
 outage, **Roll** it in the dashboard and overwrite `api_token` in OpenBao. A rolled token keeps
 its permissions, and the old value stops working at once. Never mint a second token instead: a
 new token leaves the leaked one working. Only if the token was deleted, mint it again as in
-step 1, with the Edit permissions once step 3 has happened. The ExternalSecret picks up the
-new value within its refresh interval.
+step 1, with the Edit permissions once step 3 has happened, and store its value as in step 2.
+The ExternalSecret picks up the new value within its refresh interval.
 
 
 ## Repository recovery custody
