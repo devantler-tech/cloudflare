@@ -5,7 +5,7 @@ repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin" "$scratch/parse"
-age-keygen -o "$scratch/key" 2>/dev/null
+age-keygen -pq -o "$scratch/key" 2>/dev/null
 age-keygen -y "$scratch/key" > "$scratch/recipient"
 token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 

@@ -21,7 +21,9 @@ bash scripts/tests/test-cloudflare-connection.sh
 bash scripts/tests/test-dns-snapshot.sh
 bash scripts/tests/test-bootstrap-inventory.sh
 bash scripts/tests/test-recovery-package.sh
+bash scripts/tests/test-recovery-package.sh pq
 bash scripts/tests/test-state-recovery-package.sh
+bash scripts/tests/test-state-recovery-package.sh pq
 bash scripts/tests/test-state-capture.sh
 bash scripts/tests/test-bootstrap-plan.sh
 bash scripts/tests/test-dns-apply.sh

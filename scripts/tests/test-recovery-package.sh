@@ -3,8 +3,13 @@ set -euo pipefail
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-age-keygen -o "$scratch/key" 2>/dev/null
-age-keygen -o "$scratch/wrong-key" 2>/dev/null
+case ${1:-classic} in
+  classic) pq=false ;;
+  pq) pq=true ;;
+  *) exit 2 ;;
+esac
+age-keygen "-pq=$pq" -o "$scratch/key" 2>/dev/null
+age-keygen "-pq=$pq" -o "$scratch/wrong-key" 2>/dev/null
 recipient=$(age-keygen -y "$scratch/key")
 mkdir -p "$scratch/base/recovery" "$scratch/base/.github"
 printf '%s\n' "$recipient" > "$scratch/base/.github/dns-recovery-recipient.txt"
@@ -26,6 +31,15 @@ run_case() {
   cp -R "$scratch/base" "$case_dir"
   case "$scenario" in
     damaged) printf 'x' >> "$case_dir/recovery/dns-snapshot.json.age" ;;
+    other-header)
+      local other_pq=true
+      if [[ "$pq" == true ]]; then other_pq=false; fi
+      age-keygen "-pq=$other_pq" -o "$scratch/other-profile" 2>/dev/null
+      rm "$case_dir/recovery/dns-snapshot.json.age"
+      age --encrypt -r "$(age-keygen -y "$scratch/other-profile")" -o "$case_dir/recovery/dns-snapshot.json.age" "$scratch/payload"
+      digest=$(shasum -a 256 "$case_dir/recovery/dns-snapshot.json.age")
+      jq --arg digest "${digest%% *}" '.ciphertextSha256=$digest' "$case_dir/recovery/manifest.json" > "$case_dir/updated"
+      mv "$case_dir/updated" "$case_dir/recovery/manifest.json" ;;
     plaintext|fake-header|header-only|nonce-only)
       if [[ "$scenario" == fake-header ]]; then
         { printf '%s\n' age-encryption.org/v1; cat "$scratch/payload" "$scratch/payload" "$scratch/payload"; } > "$case_dir/recovery/dns-snapshot.json.age"
@@ -76,7 +90,7 @@ run_case() {
   fi
 }
 run_case valid pass
-for scenario in damaged plaintext fake-header header-only nonce-only wrong-recipient recipient-extra recipient-blank-line recipient-no-newline extra-file symlink duplicate-field extra-document unknown-field missing-field; do
+for scenario in damaged other-header plaintext fake-header header-only nonce-only wrong-recipient recipient-extra recipient-blank-line recipient-no-newline extra-file symlink duplicate-field extra-document unknown-field missing-field; do
   run_case "$scenario" refuse
 done
-printf '%s\n' 'PASS: recovery package bindings and plaintext refusals'
+printf 'PASS: recovery package bindings and plaintext refusals (pq=%s)\n' "$pq"
