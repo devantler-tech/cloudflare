@@ -145,3 +145,31 @@ if jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket fixture-po
   exit 1
 fi
 echo 'PASS: the platform recovery plan adds only one default-jurisdiction Standard bucket, without lock or lifecycle rule.'
+
+control=$(mktemp)
+trap 'rm -f -- "$plan" "$recovery" "$control"' EXIT
+jq --slurpfile journal "$plan" '
+  .variables.r2_buckets.value = ($journal[0].variables.r2_buckets.value + {
+    "portal-rehearsal-control":{jurisdiction:"eu",storage_class:"Standard"}})
+  | .resource_changes[0].address = "cloudflare_r2_bucket.buckets[\"portal-rehearsal-control\"]"
+  | .resource_changes[0].change.after |= (.name = "portal-rehearsal-control" | .jurisdiction = "eu")
+' "$recovery" >"$control"
+check_control() {
+  jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket portal-rehearsal-control \
+    --arg profile portal-rehearsal-control -f "$root/scripts/check-portal-journal-plan.jq" >/dev/null
+}
+check_control <"$control"
+jq '.resource_changes[0].change |= (.actions = ["no-op"] | .before = .after)' "$control" | check_control
+reject_control() {
+  if jq "$1" "$control" | check_control; then
+    printf 'The guard accepted a rehearsal control plan that should be refused: %s\n' "$2" >&2
+    exit 1
+  fi
+}
+reject_control 'del(.variables.r2_buckets.value["fixture-portal-journal"])' 'missing journal declaration'
+reject_control '.variables.r2_buckets.value["portal-rehearsal-control"].witness_discovery_public = true' 'declared public access'
+reject_control '.resource_changes[0].change.after.jurisdiction = "default"' 'wrong jurisdiction'
+reject_control '.resource_changes[0].change.after.account_id = ("b"*32)' 'foreign account'
+reject_control '.resource_changes += [{"address":"cloudflare_r2_managed_domain.witness_discovery[\"portal-rehearsal-control\"]","change":{"actions":["create"]}}]' 'new public domain resource'
+reject_control '.resource_changes += [{"address":"cloudflare_r2_bucket_lifecycle.rules[\"portal-rehearsal-control\"]","change":{"actions":["create"]}}]' 'new lifecycle resource'
+echo 'PASS: the rehearsal plan creates only the private EU control bucket beside the registered journal.'

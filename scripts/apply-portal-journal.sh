@@ -102,12 +102,17 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   [[ $(bucket_request '' "$scratch/bucket.json") == 200 &&
     $(bucket_request /lock "$scratch/lock.json") == 200 &&
     $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
-  domain=''
-  if [[ $profile == witness-discovery ]]; then
+  domain='' custom_domains=''
+  if [[ $profile == witness-discovery || $profile == portal-rehearsal-control ]]; then
     domain="$scratch/managed-domain.json"
     [[ $(bucket_request /domains/managed "$domain") == 200 ]] || stop
   fi
-  portal_journal_live_protection "$profile" "$bucket" "$scratch/bucket.json" "$scratch/lock.json" "$scratch/lifecycle.json" "$domain" || stop
+  if [[ $profile == portal-rehearsal-control ]]; then
+    custom_domains="$scratch/custom-domains.json"
+    [[ $(bucket_request /domains/custom "$custom_domains") == 200 ]] || stop
+  fi
+  portal_journal_live_protection "$profile" "$bucket" "$scratch/bucket.json" "$scratch/lock.json" \
+    "$scratch/lifecycle.json" "$domain" "$custom_domains" || stop
   stage=convergence
   tf provider plan -input=false -detailed-exitcode -lock-timeout=0s -no-color >/dev/null 2>&1 || stop
   exit 0

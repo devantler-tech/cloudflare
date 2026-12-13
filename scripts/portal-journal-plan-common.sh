@@ -4,19 +4,19 @@ source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend
 
 # Each reviewed bucket addition has a fixed profile: its declaration, its
 # jurisdiction and the number of resources its plan creates. The portal
-# journal's name is private. The recovery and witness buckets have fixed names.
-bucket_profile() { [[ ${1:-} == portal-journal || ${1:-} == platform-recovery || ${1:-} == witness-discovery ]]; }
+# journal's name is private. The other reviewed additions have fixed names.
+bucket_profile() { bucket_profile_jurisdiction "${1:-}" >/dev/null; }
 bucket_profile_jurisdiction() {
-  case ${1:-} in portal-journal) printf eu ;; platform-recovery|witness-discovery) printf default ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal|portal-rehearsal-control) printf eu ;; platform-recovery|witness-discovery) printf default ;; *) return 1 ;; esac
 }
 bucket_profile_creates() {
-  case ${1:-} in portal-journal|witness-discovery) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal|witness-discovery) printf 2 ;; platform-recovery|portal-rehearsal-control) printf 1 ;; *) return 1 ;; esac
 }
 bucket_profile_name() {
   local profile=$1 private=${2:-}
   case $profile in
     portal-journal) printf '%s' "$private" ;;
-    platform-recovery) printf platform-recovery ;;
+    platform-recovery|portal-rehearsal-control) printf '%s' "$profile" ;;
     witness-discovery) printf world-at-ruin-witness-discovery ;;
     *) return 1 ;;
   esac
@@ -32,7 +32,7 @@ portal_journal_configuration() {
   [[ $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state ]] || return 1
   # Reserve the fixed names for their own profiles.
   if [[ $profile == portal-journal ]]; then
-    [[ $bucket != platform-recovery && $bucket != world-at-ruin-witness-discovery ]] || return 1
+    [[ $bucket != platform-recovery && $bucket != portal-rehearsal-control && $bucket != world-at-ruin-witness-discovery ]] || return 1
   else
     [[ $bucket == "$(bucket_profile_name "$profile")" ]] || return 1
   fi
@@ -43,6 +43,8 @@ portal_journal_configuration() {
         {jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true}
       elif $profile == "witness-discovery" then
         {jurisdiction:"default",storage_class:"Standard",witness_discovery_public:false}
+      elif $profile == "portal-rehearsal-control" then
+        {jurisdiction:"eu",storage_class:"Standard"}
       else
         {jurisdiction:"default",storage_class:"Standard"}
       end)
@@ -60,7 +62,7 @@ bucket_provision_plan() {
       jq -se --arg account "$account" --arg operation provision \
         -f "$root/scripts/check-witness-discovery-plan.jq" "$plan"
       ;;
-    portal-journal|platform-recovery)
+    portal-journal|platform-recovery|portal-rehearsal-control)
       jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" \
         -f "$root/scripts/check-portal-journal-plan.jq" "$plan"
       ;;

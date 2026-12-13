@@ -9,6 +9,7 @@ name: Portal journal plan
         type: choice
         options:
           - portal-journal
+          - portal-rehearsal-control
           - platform-recovery
           - witness-discovery
       confirmation:

@@ -509,10 +509,13 @@ The portal journal workflows add one reviewed R2 bucket at a time. Choose the
 same `bucket` input in the plan and the apply: `portal-journal` (the private EU
 journal with its 30-day lock), `platform-recovery` (the platform's separate
 bucket for recovery data), or `witness-discovery` (the isolated SPIRE test
-bucket and its disabled development URL). The latter two use the default
-jurisdiction, automatic location and Standard class. Additions run one
-after another: each apply advances the state, so retain its result before the
-next plan.
+bucket and its disabled development URL). The recovery and witness buckets
+use the default jurisdiction, automatic location and Standard class.
+Choose `portal-rehearsal-control` after retaining the portal journal to add
+the private EU control bucket for the fictional restore rehearsal. Recovery
+checks its jurisdiction, disabled development URL and empty custom domain
+list before the rehearsal can register its scope. Additions run one after
+another. Retain the state from each apply before the next plan.
 
 Run **Check portal journal recovery custody** with `CHECK_PORTAL_JOURNAL_CUSTODY`
 at the signed main revision that will execute the apply. This checkpoints the
