@@ -622,6 +622,29 @@ remote state object from the encrypted recovery copy that step 10 creates and
 every apply refreshes.
 Never create a second authoritative state lineage.
 
+## The Crossplane provider's token
+
+`provider-cloudflare` signs in with one account API token, `provider-cloudflare`. Nothing in
+Git can create it, because the provider needs it before it can create anything (ADR 0003,
+Bootstrap and recovery). The account owner keeps it by hand:
+
+1. **Mint it.** In the dashboard, go to **Manage Account → API Tokens → Create Token →
+   Custom token** and name it `provider-cloudflare`. Give it only the Read permissions that the
+   provider's README lists for the kinds in `deploy/`, with its zone resources limited to the
+   zone. Its exact permissions stay out of Git (ADR 0003, decision 3).
+2. **Put it in custody.** Store its value in OpenBao at `infrastructure/cloudflare/provider`,
+   key `api_token`, and nowhere else. The platform's ExternalSecret builds the provider's
+   Secret from it. Its definition joins it there in the change that adopts the token as an
+   `AccountToken`.
+3. **Widen it once.** After the change that deletes the OpenTofu apply workflows has merged
+   (decision 5), edit the token to the Edit permissions of the same kinds. Editing keeps its
+   value, so nothing else changes.
+
+If the token leaks, is revoked or is lost, **Roll** it in the dashboard (or mint it again as in
+step 1) and overwrite `api_token` in OpenBao. A rolled token keeps its permissions, and the old
+value stops working at once. The ExternalSecret picks up the new value within its refresh
+interval.
+
 
 ## Repository recovery custody
 

@@ -72,14 +72,21 @@ manages the tokens.
 
 ## Bootstrap and recovery
 
-- **The provider's own token** is minted by one last OpenTofu apply, its value put in custody,
-  and then adopted like every other token. It is the only credential that has to exist before
-  the provider can work.
+- **The provider's own token** is minted by hand by the account owner, read-only, and its value
+  put in OpenBao; the provider then adopts it by name like every other token. It is the only
+  credential that has to exist before the provider can work. Read-only is decision 6 enforced
+  by the credential: Crossplane cannot write anything while OpenTofu still can. The account
+  owner widens it to the edit permissions by hand when the OpenTofu apply workflows are gone,
+  and that edit keeps its value. (Changed on 2026-12-13 from "minted by one last OpenTofu
+  apply": no workflow can apply a token, because the DNS apply's plan guard refuses every
+  change that is not DNS or a zone setting, so that apply would have been a local one, run by
+  hand, in about ten steps.)
 - **If the provider's token is lost or revoked**, nothing in Git can replace it, because the
   provider needs a working token before it can mint one. This is the one recorded bootstrap
   exception. The account owner mints a replacement by hand with the same permissions, which
   OpenBao records next to the token, and puts its value in custody. The provider then works
-  again, and the next reconcile adopts the new token by name. The runbook lists these steps.
+  again, and the next reconcile adopts the new token by name. The runbook lists these steps
+  ("The Crossplane provider's token").
 - **After a full cluster loss**, the platform starts with the buckets and token values that
   already exist, then Crossplane re-adopts every object. Nothing waits on Crossplane to create
   anything.
