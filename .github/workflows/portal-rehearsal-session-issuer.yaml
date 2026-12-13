@@ -19,10 +19,11 @@ concurrency:
 jobs:
   issue:
     if: >-
+      github.event_name == 'workflow_dispatch' &&
       github.repository == 'devantler-tech/cloudflare' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.run_attempt == 1 &&
-      (github.actor == 'botantler-1[bot]' || github.actor == 'botantler-2[bot]')
+      github.run_attempt == 1 && github.event.sender.type == 'Bot' &&
+      (github.event.sender.id == 185060876 || github.event.sender.id == 296234498)
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:

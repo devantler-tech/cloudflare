@@ -174,5 +174,9 @@ GITHUB_RUN_ID=49112345680 expect_refusal authorization bash scripts/issue-portal
 AUTHORIZATION_SHA256=$(printf '%064d' 0) expect_refusal authorization bash scripts/issue-portal-rehearsal-sessions.sh issue
 ISSUER_SCENARIO=wrong-workflow expect_refusal platform-run bash scripts/issue-portal-rehearsal-sessions.sh issue
 GITHUB_RUN_ATTEMPT=2 expect_refusal dispatch bash scripts/issue-portal-rehearsal-sessions.sh issue
+jq '.sender.type="User"' "$GITHUB_EVENT_PATH" >"$base/wrong-sender.json"
+GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts/issue-portal-rehearsal-sessions.sh issue
+jq '.sender.id=296234498' "$GITHUB_EVENT_PATH" >"$base/wrong-sender.json"
+GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts/issue-portal-rehearsal-sessions.sh issue
 
 printf '%s\n' 'PASS: protected rehearsal admission, exact EU session privileges, encrypted output and run binding.'
