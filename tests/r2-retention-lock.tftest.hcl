@@ -51,6 +51,59 @@ run "reject_short_retention" {
   expect_failures = [var.r2_buckets]
 }
 
+run "protect_only_closed_recovery_generations" {
+  command = plan
+
+  variables {
+    r2_buckets = {
+      example-recovery-archive = {
+        jurisdiction                = "eu"
+        retention_lock_days         = 90
+        recovery_generation_archive = true
+      }
+      platform-recovery = {}
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      length(cloudflare_r2_bucket_lock.retention) == 1,
+      cloudflare_r2_bucket_lock.retention["example-recovery-archive"].rules[0].prefix == "generations/",
+      cloudflare_r2_bucket_lock.retention["example-recovery-archive"].rules[0].condition.max_age_seconds == 7776000,
+    ])
+    error_message = "Only closed generations in the explicit archive receive the scoped retention lock."
+  }
+}
+
+run "reject_opt_in_on_active_platform_backup_bucket" {
+  command = plan
+
+  variables {
+    r2_buckets = {
+      platform-recovery = {
+        retention_lock_days         = 90
+        recovery_generation_archive = true
+      }
+    }
+  }
+
+  expect_failures = [var.r2_buckets]
+}
+
+run "reject_archive_without_retention" {
+  command = plan
+
+  variables {
+    r2_buckets = {
+      example-recovery-archive = {
+        recovery_generation_archive = true
+      }
+    }
+  }
+
+  expect_failures = [var.r2_buckets]
+}
+
 run "reject_fractional_retention" {
   command = plan
 

@@ -32,12 +32,13 @@ variable "dns_records" {
 variable "r2_buckets" {
   description = "R2 buckets keyed by their immutable bucket name."
   type = map(object({
-    jurisdiction             = optional(string, "default")
-    location                 = optional(string)
-    storage_class            = optional(string, "Standard")
-    retention_lock_days      = optional(number)
-    account_removal_journal  = optional(bool, false)
-    witness_discovery_public = optional(bool, false)
+    jurisdiction                = optional(string, "default")
+    location                    = optional(string)
+    storage_class               = optional(string, "Standard")
+    retention_lock_days         = optional(number)
+    account_removal_journal     = optional(bool, false)
+    witness_discovery_public    = optional(bool, false)
+    recovery_generation_archive = optional(bool, false)
   }))
   default = {}
 
@@ -59,6 +60,17 @@ variable "r2_buckets" {
       if bucket.account_removal_journal
     ])
     error_message = "An account removal journal requires EU storage and a 30-day retention lock."
+  }
+
+  validation {
+    condition = alltrue([
+      for name, bucket in var.r2_buckets :
+      !contains(["platform-recovery", "platform-backups", local.witness_discovery_bucket], name) &&
+      bucket.storage_class == "Standard" && bucket.retention_lock_days != null &&
+      !bucket.account_removal_journal && !bucket.witness_discovery_public
+      if bucket.recovery_generation_archive
+    ])
+    error_message = "A recovery generation archive requires a dedicated private Standard bucket with archive retention."
   }
 
   # These are the lock jurisdictions accepted by the pinned Cloudflare provider.
