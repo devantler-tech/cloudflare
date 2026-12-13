@@ -29,7 +29,13 @@ manages the tokens.
    every platform tenant, and the platform's Flux applies it. `cloudflare-zone` is retired
    (archived): its scaffold moves here.
 2. **Everything in the account is declared in `deploy/`:**
-   - the DNS records no product owns, as external-dns `DNSEndpoint` resources;
+   - the DNS records no product owns, as external-dns `DNSEndpoint` resources, except the
+     apex CNAME. external-dns discards a CNAME whose name also has other record types it
+     manages, and deletes the CNAME once it owns it. The apex also has the mail domain's MX and
+     TXT records, so the apex CNAME is a `provider-cloudflare` `DNSRecord` managed resource,
+     adopted like every other object (decision 4), and its external-dns ownership record is
+     never created. Until the provider has that kind, it stays in `dns.tf`. (Added on
+     2026-12-13, from the external-dns v0.24.0 planner's conflict rule.)
    - the zone, its settings and its bot management, as
      [`provider-cloudflare`](https://github.com/devantler-tech/provider-cloudflare) managed
      resources;
@@ -81,12 +87,18 @@ manages the tokens.
   apply": no workflow can apply a token, because the DNS apply's plan guard refuses every
   change that is not DNS or a zone setting, so that apply would have been a local one, run by
   hand, in about ten steps.)
-- **If the provider's token is lost or revoked**, nothing in Git can replace it, because the
-  provider needs a working token before it can mint one. This is the one recorded bootstrap
-  exception. The account owner mints a replacement by hand with the same permissions, which
-  OpenBao records next to the token, and puts its value in custody. The provider then works
-  again, and the next reconcile adopts the new token by name. The runbook lists these steps
-  ("The Crossplane provider's token").
+- **The provider's token is an ordinary service key.** Only the provider in the cluster uses
+  it, so OpenBao holds its only copy, like the platform's other service keys. The custody that
+  ADR 0001 requires to stay reachable during a full platform outage is for what recovery needs
+  without a cluster, and nothing does without a cluster. Its recovery path is the dashboard,
+  which needs no cluster.
+- **If the provider's token leaks or its value is lost**, nothing in Git can replace it,
+  because the provider needs a working token before it can mint one. This is the one recorded
+  bootstrap exception. The account owner rolls it in the dashboard, which keeps its
+  permissions and stops the old value at once, and puts the new value in OpenBao. Only a
+  deleted token is minted again, with the permissions OpenBao records next to it. The provider
+  then works again, and the next reconcile adopts the token by name. The runbook lists these
+  steps ("The Crossplane provider's token").
 - **After a full cluster loss**, the platform starts with the buckets and token values that
   already exist, then Crossplane re-adopts every object. Nothing waits on Crossplane to create
   anything.
@@ -99,8 +111,9 @@ manages the tokens.
   applied by the platform.
 - The OpenTofu state, its encrypted recovery package and the apply workflows' approval gates
   disappear. Review of `deploy/` and the platform's allow-list policies take their place.
-- `provider-cloudflare` grows from zone settings and bot management to the zone, R2 and API
-  tokens, including tokens whose scopes come from a Secret.
+- `provider-cloudflare` grows from zone settings and bot management to the zone, R2, API
+  tokens, including tokens whose scopes come from a Secret, and DNS records for the one record
+  external-dns cannot hold.
 - Until OpenTofu is removed, it and Crossplane both see the same objects. Each object is
   written by exactly one of them at a time: Crossplane only observes it until OpenTofu can no
   longer write it (decision 6).

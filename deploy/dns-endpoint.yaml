@@ -2,15 +2,22 @@
 # The devantler.tech zone's own DNS records, published by the platform's
 # external-dns. Product records stay with their products: www comes from the
 # business site's route, and the mail host, MTA-STS and Amazon SES records
-# from the platform. These are the zone's remaining records: the apex, the
-# KSail documentation, the mail domain's MX, SPF and DMARC records, and the
+# from the platform. These are the zone's remaining records: the KSail
+# documentation, the mail domain's MX, SPF and DMARC records, and the
 # domain-ownership proofs.
+#
+# The apex CNAME is not here. external-dns discards a CNAME whose name also has
+# other record types it manages, here the apex MX and TXT records, and deletes
+# the CNAME once it owns it. It is a provider-cloudflare DNSRecord instead
+# (ADR 0003, decision 2), and its ownership record must never be created.
 #
 # The records already exist. They were created by devantler-tech/cloudflare's
 # OpenTofu, and external-dns takes them over through ownership records that
-# repository adds once, so nothing is recreated. Every target is written exactly
-# as Cloudflare stores it, TXT quotes included, so that takeover changes no value.
-# A record without recordTTL keeps Cloudflare's automatic TTL.
+# repository adds once, so nothing is recreated. Every target, TTL and proxy
+# setting is written exactly as Cloudflare stores it, TXT quotes included, so
+# that takeover changes no value. external-dns gives a record set one TTL, so
+# every record in a set must have the same TTL before its handover. A record
+# without recordTTL keeps Cloudflare's automatic TTL.
 #
 # The platform's restrict-explicit-dns-records policy admits exactly this
 # endpoint list, in this tenant's namespace and under this name.
@@ -20,14 +27,6 @@ metadata:
   name: zone
 spec:
   endpoints:
-    # The apex follows www to the platform gateway, through Cloudflare's proxy.
-    - dnsName: devantler.tech
-      recordType: CNAME
-      targets:
-        - www.devantler.tech
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "true"
     # Mail for the domain goes to the company mail server.
     - dnsName: devantler.tech
       recordTTL: 3600

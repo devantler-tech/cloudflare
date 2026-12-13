@@ -108,12 +108,14 @@ resource "cloudflare_dns_record" "apple_domain" {
 }
 
 # Domain ownership proofs for external services.
+# Its TTL matches the other apex TXT records, because external-dns gives a
+# record set one TTL and takes this set over (ADR 0003, decision 6).
 resource "cloudflare_dns_record" "apple_business_verification" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"
   type     = "TXT"
   content  = "\"apple-domain-verification=4dQV9V0uTcnCM2Vu\""
-  ttl      = 1
+  ttl      = 3600
   proxied  = false
   comment  = "Apple Business identity verification"
   settings = {}
