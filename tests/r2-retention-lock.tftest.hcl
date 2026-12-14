@@ -5,6 +5,29 @@ variables {
   zone_name  = "example.com"
 }
 
+run "isolate_recovery_rehearsal_source" {
+  command = plan
+
+  variables {
+    r2_buckets = merge(
+      { platform-recovery = {}, platform-backups = {} },
+      jsondecode(file("examples/recovery-rehearsal-source/rehearsal-source.tfvars.example.json")).r2_buckets
+    )
+  }
+
+  assert {
+    condition = alltrue([
+      cloudflare_r2_bucket.buckets["platform-recovery-rehearsal"].storage_class == "Standard",
+      cloudflare_r2_bucket.buckets["platform-recovery-rehearsal"].jurisdiction == "default",
+      length(cloudflare_r2_bucket_lifecycle.rules) == 0,
+      length(cloudflare_r2_bucket_lock.retention) == 0,
+      length(cloudflare_r2_managed_domain.witness_discovery) == 0,
+    ])
+    error_message = "The synthetic source uses a dedicated private Standard bucket with no retention lock."
+  }
+
+}
+
 run "protect_only_the_archive" {
   command = plan
 

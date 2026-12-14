@@ -7,6 +7,32 @@ collection. The restore runner retrieves the published generation from its
 independently held copy during an outage.
 [Platform recovery runbook](https://github.com/devantler-tech/platform/pull/7592)
 
+## Prepare an isolated rehearsal source
+
+Use the [review example](../../examples/recovery-rehearsal-source/rehearsal-source.tfvars.example.json)
+to propose a dedicated private Standard bucket for synthetic recovery data.
+The guarded storage plan adds only the fixture bucket to the complete
+owner configuration. Provisioning and provider charges need separate
+approval. The fixture bucket uses the default R2 endpoint supported by the
+publisher, and test objects can be removed after the rehearsal.
+
+Before seeding, record a byte and request cap and the current Standard
+operation usage for the account. Use a separately approved fixture writer
+and a read-only parent for issuing the publisher's temporary lease. Verify
+the bucket starts empty and use freshly generated synthetic native backup
+records and an encrypted disposable Kopia repository. Bind the source plan
+to the rehearsal bucket and the exact fixture paths. Preserve the seed
+inventory for cleanup. The permanent recovery archive has its own
+retention and permissions.
+[R2 usage and pricing](https://developers.cloudflare.com/r2/pricing/)
+
+After the rehearsal, reconcile the seed inventory against the fixture bucket
+and approve deletion of those exact test objects. Verify that each is absent,
+the bucket is empty and the temporary credentials have expired or been
+revoked. Record the empty rehearsal bucket as a retained prerequisite for
+the next run. Keep its ownership and deletion protection under the
+declarative owner.
+
 ## Review the scope
 
 Use the same private source plan that the Platform collector will receive.
