@@ -277,13 +277,19 @@ jq '.records += [
   {id:"00000000000000000000000000000023",name:"_github-pages-challenge-devantler-tech.devantler.tech",type:"TXT",content:"\"q\""},
   {id:"00000000000000000000000000000024",name:"_visual-studio-marketplace-devantler.devantler.tech",type:"TXT",content:"\"r\""}
 ]' "$scratch/snapshot.base.json" >"$scratch/snapshot.json"
-if ! { printf '%s\n' "$noop_import"; owner_creates; } | plan | check; then
+if ! {
+  printf '%s\n' "$noop_import"
+  owner_creates
+} | plan | check; then
   printf 'FAIL: the handover list does not admit the ownership records dns.tf creates\n' >&2
   exit 1
 fi
 for drop in 0 1 2 3 4 5; do
   jq --argjson drop "$drop" '.externalDnsHandover |= del(.[$drop])' "$root/.github/dns-handover.json" >"$scratch/handover.json"
-  { printf '%s\n' "$noop_import"; owner_creates; } | reject "an ownership record whose set the list leaves out ($drop)"
+  {
+    printf '%s\n' "$noop_import"
+    owner_creates
+  } | reject "an ownership record whose set the list leaves out ($drop)"
 done
 mv "$scratch/snapshot.base.json" "$scratch/snapshot.json"
 printf '%s\n' '{"externalDnsHandover":[]}' >"$scratch/handover.json"
