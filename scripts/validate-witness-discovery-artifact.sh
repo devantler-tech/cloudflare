@@ -40,5 +40,5 @@ canonical=$(jq -ce --arg issuer "$issuer" '
       and (map(.kid)|unique|length)==length)
   )' "$file" 2>/dev/null) || refuse
 printf '%s\n' "$canonical" |
-  GOWORK=off GOTOOLCHAIN=local GOPROXY=off go run "$root/scripts/check-witness-public-keys.go" || refuse
+  GOWORK=off GOTOOLCHAIN=local GOPROXY=off go run "$root/scripts/witness-keys/check-witness-public-keys.go" || refuse
 printf '%s\n' "$canonical"

@@ -103,9 +103,9 @@
     },
     {
       "filename": [
-        "scripts/check-witness-public-keys.go",
         "scripts/tests/test-witness-discovery-public.sh",
-        "scripts/validate-witness-discovery-artifact.sh"
+        "scripts/validate-witness-discovery-artifact.sh",
+        "scripts/witness-keys/check-witness-public-keys.go"
       ],
       "words": ["AQAB", "AQID"]
     }
