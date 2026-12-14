@@ -16,30 +16,24 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 2' INT TERM
-[[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
-  ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
-  ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_ACTOR:-} == devantler && ${GITHUB_RUN_ATTEMPT:-} == 1 &&
-  ${RUNNER_ENVIRONMENT:-} == github-hosted && ${CONFIRMATION:-} == APPLY_PORTAL_JOURNAL &&
-  ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/portal-journal-apply.yaml@refs/heads/main &&
-  ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ &&
-  (${JOURNAL_PHASE:-} == apply || ${JOURNAL_PHASE:-} == recover) ]] || stop
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(dirname -- "${BASH_SOURCE[0]}")/state-recovery-common.shlib"
+state_hosted_workflow portal-journal-apply.yaml &&
+  [[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
+    ${CONFIRMATION:-} == APPLY_PORTAL_JOURNAL && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ &&
+    (${JOURNAL_PHASE:-} == apply || ${JOURNAL_PHASE:-} == recover) ]] || stop
 root=$1
-# shellcheck source=scripts/portal-journal-apply-common.sh
-source "$root/scripts/portal-journal-apply-common.sh"
+# shellcheck source=scripts/portal-journal-apply-common.shlib
+source "$root/scripts/portal-journal-apply-common.shlib"
 
 stage=configuration
 profile=${R2_BUCKET_PROFILE:-}
-bucket_profile "$profile" || stop
-bucket=$(bucket_profile_name "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
-jurisdiction=$(bucket_profile_jurisdiction "$profile") || stop
-creates=$(bucket_profile_creates "$profile") || stop
-# Only a bucket in a jurisdiction is addressed with the jurisdiction header.
-jurisdiction_header=()
-if [[ $jurisdiction != default ]]; then jurisdiction_header=(--header "cf-r2-jurisdiction: $jurisdiction"); fi
+profile_config=$(bucket_profile_config "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
+IFS=$'\t' read -r bucket jurisdiction creates <<<"$profile_config"
+mapfile -t jurisdiction_header < <(bucket_jurisdiction_header "$jurisdiction")
 [[ ${PLAN_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ && ${PLAN_RECEIPT_SHA256:-} =~ ^[a-f0-9]{64}$ &&
   -n ${GH_TOKEN:-} && -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} &&
   ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
-  $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
   -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
 for tool in jq curl age tofu timeout shasum findmnt gh; do command -v "$tool" >/dev/null 2>&1 || stop; done
 [[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || stop
@@ -60,9 +54,7 @@ export GH_CONFIG_DIR="$scratch/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 
 gh api "repos/devantler-tech/cloudflare/actions/runs/$CUSTODY_RUN_ID" >"$scratch/custody-run.json" 2>/dev/null || stop
 portal_journal_workflow_run "$scratch/custody-run.json" "$GITHUB_SHA" "$CUSTODY_RUN_ID" "$GITHUB_RUN_ID" \
   .github/workflows/portal-journal-custody.yaml || stop
-gh run download "$CUSTODY_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
-  --dir "$scratch/custody" >/dev/null 2>&1 || stop
-portal_journal_custody_receipt "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
+portal_journal_download_custody "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
 
 stage='plan-receipt'
 gh api "repos/devantler-tech/cloudflare/actions/runs/$PLAN_RUN_ID" >"$scratch/plan-run.json" 2>/dev/null || stop
@@ -82,7 +74,7 @@ bucket_request() {
 }
 protected_backend_bind "$root" "$scratch" "$account" "$root_token"
 stage=session
-protected_backend_session || stop
+protected_backend_session object-read-write || stop
 stage=initialize
 protected_backend_initialize || stop
 mkdir -m 700 -- "$OUTPUT_DIR" || stop
@@ -100,8 +92,8 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   capture "$scratch/recovered.json" "$desired" recovered || stop
   stage=live-protection
   [[ $(bucket_request '' "$scratch/bucket.json") == 200 &&
-    $(bucket_request /lock "$scratch/lock.json") == 200 &&
-    $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
+  $(bucket_request /lock "$scratch/lock.json") == 200 &&
+  $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
   domain='' custom_domains=''
   if [[ $profile == witness-discovery || $profile == portal-rehearsal-control ]]; then
     domain="$scratch/managed-domain.json"

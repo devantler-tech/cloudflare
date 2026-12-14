@@ -1,0 +1,24 @@
+# shellcheck shell=bash
+
+# Give each refusal fixture the approved context before mutating one field.
+cloudflare_dispatch_fixture() {
+  export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
+  export GITHUB_ACTOR=devantler GITHUB_REPOSITORY=devantler-tech/cloudflare
+  export GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_ID=123456789 GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  export CONFIRMATION="$1" RUNNER_ENVIRONMENT=github-hosted
+}
+
+cloudflare_dispatch_refusal() {
+  case "$1" in
+    ref) export GITHUB_REF=refs/heads/unreviewed ;;
+    actor) export GITHUB_ACTOR=unapproved ;;
+    repository) export GITHUB_REPOSITORY=other/cloudflare ;;
+    event) export GITHUB_EVENT_NAME=pull_request ;;
+    attempt) export GITHUB_RUN_ATTEMPT=2 ;;
+    confirmation) export CONFIRMATION=UNCONFIRMED ;;
+    runner) export RUNNER_ENVIRONMENT=self-hosted ;;
+    workflow) export GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/other.yaml@refs/heads/main ;;
+    phase) export MIGRATION_PHASE=apply ;;
+    *) return 2 ;;
+  esac
+}

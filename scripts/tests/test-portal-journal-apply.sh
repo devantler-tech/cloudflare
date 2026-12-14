@@ -2,8 +2,8 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
-# shellcheck source=scripts/portal-journal-apply-common.sh
-source "$root/scripts/portal-journal-apply-common.sh"
+# shellcheck source=scripts/portal-journal-apply-common.shlib
+source "$root/scripts/portal-journal-apply-common.shlib"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -57,19 +57,9 @@ after_sha=$(state_hash "$scratch/after.json")
 
 # Stubs supply fictional provider and GitHub replies. Every command outside
 # these exact test routes is refused and no request can reach the network.
-cat >"$scratch/bin/findmnt" <<'SH'
-#!/usr/bin/env bash
-[[ $* == '-n -o FSTYPE --target /dev/shm' ]] || exit 1
-printf '%s\n' tmpfs
-SH
-cat >"$scratch/bin/mktemp" <<'SH'
-#!/usr/bin/env bash
-base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-if [[ $# == 2 && $1 == -d && $2 == /dev/shm/cloudflare-portal-journal-apply.XXXXXXXX ]]; then
-  exec /usr/bin/mktemp -d "$base/runner.XXXXXXXX"
-fi
-exec /usr/bin/mktemp "$@"
-SH
+# shellcheck source=scripts/tests/provider-cli-fixture.shlib
+source "$root/scripts/tests/provider-cli-fixture.shlib"
+fixture_portal_tmpfs "$scratch/bin" /dev/shm/cloudflare-portal-journal-apply.XXXXXXXX
 cat >"$scratch/bin/gh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -107,102 +97,87 @@ cat >"$scratch/bin/curl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-authorization=$(cat)
-header='' request_body='' signing=''
-while (($#)); do
-  case $1 in
-    --request) method=$2; shift ;;
-    --url) url=$2; shift ;;
-    --output) output=$2; shift ;;
-    --header) header=$2; shift ;;
-    --data-binary) request_body=${2#@}; shift ;;
-    --aws-sigv4) signing=$2; shift ;;
-  esac
-  shift
-done
-prefix=https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-if [[ $url == "$prefix/"* ]]; then
-  [[ $authorization == 'header = "Authorization: Bearer synthetic-cloudflare-apply-token"' ]]
-fi
-printf '%s\n' "$method ${url#"$prefix/"}" >>"$base/provider-calls"
-case "$method $url" in
+source "$base/root/scripts/tests/provider-cli-fixture.shlib"
+fixture_portal_curl_request synthetic-cloudflare-apply-token "$@"
+printf '%s\n' "${curl_args[method]} ${curl_args[url]#"$prefix/"}" >>"$base/provider-calls"
+case "${curl_args[method]} ${curl_args[url]}" in
   "GET $prefix/tokens/verify")
-    printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"$output"
+    printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"${curl_args[output]}"
     printf 200
     ;;
   "POST $prefix/r2/temp-access-credentials")
     jq -e '.permission=="object-read-write" and .prefixes==["cloudflare/"] and
-      .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "$request_body" >/dev/null
-    jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"$output"
+      .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "${curl_args[request_body]}" >/dev/null
+    jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/fixture-portal-journal")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     if cmp -s "$base/live.json" "$base/after.json"; then
-      printf '%s' '{"success":true,"errors":[],"result":{"name":"fixture-portal-journal","jurisdiction":"eu","storage_class":"Standard"}}' >"$output"
+      printf '%s' '{"success":true,"errors":[],"result":{"name":"fixture-portal-journal","jurisdiction":"eu","storage_class":"Standard"}}' >"${curl_args[output]}"
       printf 200
     else
-      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"${curl_args[output]}"
       printf 404
     fi
     ;;
   "GET $prefix/r2/buckets/fixture-portal-journal/lock")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     seconds=2592000
     if [[ $(cat "$base/scenario") == expired-lock ]]; then seconds=2591999; fi
-    jq -n --argjson seconds "$seconds" '{success:true,errors:[],result:{rules:[{id:"account-removal-retention",enabled:true,prefix:"",condition:{type:"Age",maxAgeSeconds:$seconds}}]}}' >"$output"
+    jq -n --argjson seconds "$seconds" '{success:true,errors:[],result:{rules:[{id:"account-removal-retention",enabled:true,prefix:"",condition:{type:"Age",maxAgeSeconds:$seconds}}]}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/fixture-portal-journal/lifecycle")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
-    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     printf 200
     ;;
-  "GET $prefix/r2/buckets/platform-recovery"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery"|"GET $prefix/r2/buckets/portal-rehearsal-control")
+  "GET $prefix/r2/buckets/platform-recovery" | "GET $prefix/r2/buckets/world-at-ruin-witness-discovery" | "GET $prefix/r2/buckets/portal-rehearsal-control")
     jurisdiction=default
-    if [[ $url == */portal-rehearsal-control ]]; then
-      [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    if [[ ${curl_args[url]} == */portal-rehearsal-control ]]; then
+      [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
       jurisdiction=eu
     else
-      [[ -z $header ]]
+      [[ -z ${curl_args[header]} ]]
     fi
     if cmp -s "$base/live.json" "$base/after.json"; then
-      jq -n --arg name "${url##*/}" --arg jurisdiction "$jurisdiction" \
-        '{success:true,errors:[],result:{name:$name,jurisdiction:$jurisdiction,storage_class:"Standard"}}' >"$output"
+      jq -n --arg name "${curl_args[url]##*/}" --arg jurisdiction "$jurisdiction" \
+        '{success:true,errors:[],result:{name:$name,jurisdiction:$jurisdiction,storage_class:"Standard"}}' >"${curl_args[output]}"
       printf 200
     else
-      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"${curl_args[output]}"
       printf 404
     fi
     ;;
   "GET $prefix/r2/buckets/platform-recovery/lock"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery/lock")
-    [[ -z $header ]]
+    [[ -z ${curl_args[header]} ]]
     if [[ $(cat "$base/scenario") == locked-recovery ]]; then
-      printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"unreviewed","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":86400}}]}}' >"$output"
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"unreviewed","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":86400}}]}}' >"${curl_args[output]}"
     else
-      printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     fi
     printf 200
     ;;
   "GET $prefix/r2/buckets/platform-recovery/lifecycle"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery/lifecycle")
-    [[ -z $header ]]
-    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    [[ -z ${curl_args[header]} ]]
+    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/world-at-ruin-witness-discovery/domains/managed")
-    [[ -z $header ]]
+    [[ -z ${curl_args[header]} ]]
     enabled=false
     if [[ $(cat "$base/scenario") == public-witness ]]; then enabled=true; fi
-    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-witness",enabled:$enabled}}' >"$output"
+    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-witness",enabled:$enabled}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/portal-rehearsal-control/lock")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
-    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/portal-rehearsal-control/lifecycle")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     case $(cat "$base/scenario") in
       control-omitted-lifecycle) result='{}' ;;
       control-null-lifecycle) result='{"rules":null}' ;;
@@ -210,27 +185,27 @@ case "$method $url" in
       control-expiring-lifecycle) result='{"rules":[{"enabled":true,"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":60}}}]}' ;;
       *) result='{"rules":[]}' ;;
     esac
-    jq -nc --argjson result "$result" '{success:true,errors:[],result:$result}' >"$output"
+    jq -nc --argjson result "$result" '{success:true,errors:[],result:$result}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/portal-rehearsal-control/domains/managed")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     enabled=false
     if [[ $(cat "$base/scenario") == public-control ]]; then enabled=true; fi
-    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-control",enabled:$enabled}}' >"$output"
+    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-control",enabled:$enabled}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/portal-rehearsal-control/domains/custom")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     domains='[]'
     if [[ $(cat "$base/scenario") == custom-control ]]; then domains='[{"domain":"example.invalid","enabled":true}]'; fi
-    jq -n --argjson domains "$domains" '{success:true,errors:[],result:{domains:$domains}}' >"$output"
+    jq -n --argjson domains "$domains" '{success:true,errors:[],result:{domains:$domains}}' >"${curl_args[output]}"
     printf 200
     ;;
   'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
     expected=$(printf '%s\n' 'user = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'header = "x-amz-security-token: SYNTHETIC_SESSION_TOKEN"')
-    [[ $signing == aws:amz:auto:s3 && $authorization == "$expected" ]]
-    cp -- "$base/live.json" "$output"
+    [[ ${curl_args[signing]} == aws:amz:auto:s3 && ${curl_args[authorization]} == "$expected" ]]
+    cp -- "$base/live.json" "${curl_args[output]}"
     printf 200
     ;;
   *) exit 26 ;;
@@ -359,7 +334,10 @@ verify_capture() {
   age -d -i "$scratch/identity" "$capture/configuration.json.age" | cmp -s "$configuration" -
 }
 
-run_phase applied apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase applied apply "$receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/applied/before" "$scratch/before.json" "$scratch/original.json"
@@ -368,8 +346,14 @@ verify_capture "$scratch/applied/after" "$scratch/after.json" "$scratch/desired.
 require_refusal() {
   local stage=$1
   shift
-  if run_phase "$@"; then printf 'FAIL: admitted %s\n' "$1" >&2; exit 1; fi
-  grep -qx "CLOUDFLARE_PORTAL_JOURNAL_APPLY=UNVERIFIED stage=$stage" "$scratch/run.out" || { cat "$scratch/run.out" >&2; exit 1; }
+  if run_phase "$@"; then
+    printf 'FAIL: admitted %s\n' "$1" >&2
+    exit 1
+  fi
+  grep -qx "CLOUDFLARE_PORTAL_JOURNAL_APPLY=UNVERIFIED stage=$stage" "$scratch/run.out" || {
+    cat "$scratch/run.out" >&2
+    exit 1
+  }
 }
 require_no_apply() {
   if grep -q '^apply ' "$scratch/native-calls"; then
@@ -392,14 +376,20 @@ require_no_apply
 require_refusal retained-state mismatched-raw apply "$receipt" "$scratch/before.json"
 require_no_apply
 # Check results in another order are the same state; a changed result is not.
-run_phase reordered-checks apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase reordered-checks apply "$receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/reordered-checks/before" "$scratch/before.json" "$scratch/original.json"
 verify_capture "$scratch/reordered-checks/after" "$scratch/after.json" "$scratch/desired.json"
 require_refusal retained-state changed-check apply "$receipt" "$scratch/before.json"
 require_no_apply
-run_phase raw-custody apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase raw-custody apply "$receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/raw-custody/before" "$scratch/before.json" "$scratch/original.json"
@@ -411,11 +401,17 @@ require_refusal result-capture corrupt-unsaved-result apply "$receipt" "$scratch
 [[ ! -e $scratch/corrupt-unsaved-result/unsaved/manifest.json ]]
 verify_capture "$scratch/corrupt-unsaved-result/after" "$scratch/before.json" "$scratch/desired.json"
 
-run_phase recovered recover "$receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase recovered recover "$receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
-run_phase reordered-recovery recover "$receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase reordered-recovery recover "$receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 require_refusal recovered-state wrong-recovery recover "$receipt" "$scratch/stale.json"
@@ -452,7 +448,10 @@ refresh_proposal() {
 }
 refresh_proposal 1
 recovery_receipt=$(state_hash "$manifest")
-run_phase recovery-applied apply "$recovery_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase recovery-applied apply "$recovery_receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 if grep -q 'r2/buckets/fixture-portal-journal' "$scratch/provider-calls"; then
@@ -462,7 +461,10 @@ fi
 verify_capture "$scratch/recovery-applied/after" "$scratch/after.json" "$scratch/desired.json"
 # A receipt for the journal profile cannot be reused for the recovery bucket.
 require_refusal plan-receipt journal-receipt apply "$receipt" "$scratch/before.json"
-run_phase recovery-recovered recover "$recovery_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase recovery-recovered recover "$recovery_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/recovery-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
@@ -488,11 +490,17 @@ refresh_proposal 2
 witness_receipt=$(state_hash "$manifest")
 require_refusal plan-receipt journal-as-witness apply "$receipt" "$scratch/before.json"
 require_no_apply
-run_phase witness-applied apply "$witness_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase witness-applied apply "$witness_receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/witness-applied/after" "$scratch/after.json" "$scratch/desired.json"
-run_phase witness-recovered recover "$witness_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase witness-recovered recover "$witness_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/witness-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
@@ -518,15 +526,24 @@ jq --arg bucket "$bucket" --slurpfile config "$scratch/desired.json" '
 ' "$scratch/witness-plan.json" >"$scratch/plan.json"
 refresh_proposal 1
 control_receipt=$(state_hash "$manifest")
-run_phase control-applied apply "$control_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase control-applied apply "$control_receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/control-applied/after" "$scratch/after.json" "$scratch/desired.json"
-run_phase control-recovered recover "$control_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase control-recovered recover "$control_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/control-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
-run_phase control-omitted-lifecycle recover "$control_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase control-omitted-lifecycle recover "$control_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/control-omitted-lifecycle/recovered" "$scratch/after.json" "$scratch/desired.json"

@@ -1,0 +1,114 @@
+{
+  "version": "0.2",
+  "language": "en,en-GB",
+  "words": [
+    "argjson",
+    "chdir",
+    "checkpointed",
+    "ciphertext",
+    "ciphertexts",
+    "coprocess",
+    "Crossplane",
+    "curlrc",
+    "cutover",
+    "cutovers",
+    "Devantler",
+    "DMARC",
+    "dnsendpoints",
+    "domainkey",
+    "endswith",
+    "esac",
+    "exitcode",
+    "externaldns",
+    "FedRAMP",
+    "filesize",
+    "fromdateiso",
+    "fromjson",
+    "gnubin",
+    "GOFLAGS",
+    "golangci",
+    "GOPROXY",
+    "GOTOOLCHAIN",
+    "GOWORK",
+    "gsub",
+    "icloudmailadmin",
+    "iidfile",
+    "jsonencode",
+    "keygen",
+    "KSail",
+    "kustomization",
+    "libexec",
+    "ltrimstr",
+    "mktemp",
+    "mlkem",
+    "noncanonical",
+    "nondecreasing",
+    "nonsymlink",
+    "noproxy",
+    "pipefail",
+    "rawfile",
+    "readback",
+    "rebuildable",
+    "redirs",
+    "Rsje",
+    "rtrimstr",
+    "shfmt",
+    "shlib",
+    "slurpfile",
+    "startswith",
+    "TARGETARCH",
+    "tflock",
+    "tfstate",
+    "tftest",
+    "tfvars",
+    "tmpfs",
+    "todateiso",
+    "tolower",
+    "tonumber",
+    "toplevel",
+    "tostring",
+    "trimpath",
+    "typeless",
+    "unreviewed",
+    "unschemed",
+    "upjet",
+    "urlencode",
+    "velero",
+    "weur",
+    "xpkg",
+    "yamldecode"
+  ],
+  "patterns": [
+    {
+      "name": "age public recipient",
+      "pattern": "/\\bage1[023456789acdefghjklmnpqrstuvwxyz]{58}\\b/g"
+    }
+  ],
+  "ignoreRegExpList": ["age public recipient"],
+  "overrides": [
+    {
+      "filename": ".cspell.json",
+      "words": ["acdefghjklmnpqrstuvwxyz", "AQAB", "AQID", "enxy"]
+    },
+    {
+      "filename": ".terraform.lock.hcl",
+      "ignoreRegExpList": ["/h1:[0-9A-Za-z+/]{43}=/g"]
+    },
+    {
+      "filename": "scripts/state-recovery-common.sh",
+      "ignoreRegExpList": ["/acdefghjklmnpqrstuvwxyz/g"]
+    },
+    {
+      "filename": "scripts/tests/fixtures/witness-public-keys.json",
+      "ignoreRegExpList": ["/\"[enxy]\"\\s*:\\s*\"[0-9A-Za-z_-]+\"/g"]
+    },
+    {
+      "filename": [
+        "scripts/tests/test-witness-discovery-public.sh",
+        "scripts/validate-witness-discovery-artifact.sh",
+        "scripts/witness-keys/check-witness-public-keys.go"
+      ],
+      "words": ["AQAB", "AQID"]
+    }
+  ]
+}

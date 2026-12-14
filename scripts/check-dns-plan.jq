@@ -20,18 +20,11 @@
 # the bot management configuration and the zone settings listed below. They
 # always exist, so they are imported, never created, and may be updated by the
 # reviewed change that imports them.
-def zone_settings: ["email_obfuscation", "nel"];
+include "dns-policy" {"search": "./"};
+
 def setting: .type=="cloudflare_bot_management" or
   (.type=="cloudflare_zone_setting" and (((.change.after // .change.before // {}).setting_id // "")|IN(zone_settings[])));
-def fqdn: ascii_downcase | rtrimstr(".") |
-  if .=="@" then "devantler.tech"
-  elif .=="devantler.tech" or endswith(".devantler.tech") then .
-  else .+".devantler.tech" end;
 def changed: (.change.before != .change.after) or any(.change.after_unknown|..; .==true);
-def owned($records):
-  (.name|fqdn) as $name | (.type|ascii_downcase) as $type |
-  any($records[]; (.name|fqdn) as $marker |
-    .type=="TXT" and ($marker=="_externaldns."+$name or $marker=="_externaldns."+$type+"-"+$name));
 # Every (name, type) an ownership record could claim, read both typed and typeless.
 def claims:
   (.name|fqdn|ltrimstr("_externaldns.")) as $rest |

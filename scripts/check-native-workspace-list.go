@@ -1,3 +1,4 @@
+// Command check-native-workspace-list verifies the OpenTofu backend workspace listing.
 package main
 
 import (
