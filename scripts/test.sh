@@ -4,7 +4,7 @@ set -eu
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo_root"
 
-shellcheck scripts/*.sh scripts/tests/*.sh
+shellcheck scripts/*.sh scripts/*.shlib scripts/tests/*.sh scripts/tests/*.shlib
 scripts/tests/test-no-destructive-plan.sh
 bash scripts/tests/test-portal-journal-plan.sh
 bash scripts/tests/test-witness-discovery-plan.sh

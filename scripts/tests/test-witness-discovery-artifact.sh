@@ -10,10 +10,10 @@ jq -cn --arg issuer "$issuer" --slurpfile keys "$root/scripts/tests/fixtures/wit
   {discovery:{issuer:$issuer,jwks_uri:($issuer+"/keys"),authorization_endpoint:"",
     response_types_supported:["id_token"],subject_types_supported:["public"],
     id_token_signing_alg_values_supported:["RS256","ES256","ES384"]},
-   jwks:{keys:$keys[0]}}' > "$scratch/valid.json"
+   jwks:{keys:$keys[0]}}' >"$scratch/valid.json"
 
 validate() {
-  bash "$root/scripts/validate-witness-discovery-artifact.sh" "$issuer" "$1" > "$scratch/out" 2> "$scratch/error"
+  bash "$root/scripts/validate-witness-discovery-artifact.sh" "$issuer" "$1" >"$scratch/out" 2>"$scratch/error"
 }
 
 reject() {
@@ -35,12 +35,12 @@ for change in '.discovery.jwks_uri="https://elsewhere.invalid/keys"' \
   '.jwks.keys[2].n=("A"*342)' \
   '.jwks.keys[2].p="fixture"' '.jwks.keys[2].n="not_base64url!"' \
   '.jwks.keys[1].kid=.jwks.keys[0].kid' '.jwks.keys=[]' '.extra="fixture"'; do
-  jq -c "$change" "$scratch/valid.json" > "$scratch/invalid.json"
+  jq -c "$change" "$scratch/valid.json" >"$scratch/invalid.json"
   reject "$change"
 done
 cp "$scratch/valid.json" "$scratch/invalid.json"
-cat "$scratch/valid.json" >> "$scratch/invalid.json"
+cat "$scratch/valid.json" >>"$scratch/invalid.json"
 reject "multiple JSON documents"
-sed 's/"kid":"one"/"kid":"one","kid":"other"/' "$scratch/valid.json" > "$scratch/invalid.json"
+sed 's/"kid":"one"/"kid":"one","kid":"other"/' "$scratch/valid.json" >"$scratch/invalid.json"
 reject "duplicate JSON member"
 printf '%s\n' 'PASS: bind public discovery and allow only unique public verification keys'

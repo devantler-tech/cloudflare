@@ -6,10 +6,10 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin" "$scratch/parse"
 age-keygen -pq -o "$scratch/key" 2>/dev/null
-age-keygen -y "$scratch/key" > "$scratch/recipient"
+age-keygen -y "$scratch/key" >"$scratch/recipient"
 token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
-cat > "$scratch/bin/curl" <<'STUB'
+cat >"$scratch/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ -z ${CLOUDFLARE_API_TOKEN:-} ]] || exit 80
@@ -47,10 +47,10 @@ run_case() {
   local case_dir="$scratch/$scenario"
   mkdir "$case_dir"
   cp "$scratch/recipient" "$case_dir/recipient"
-  : > "$case_dir/calls"
-  jq -n '{success:true,result:[{id:"11111111111111111111111111111111",name:"devantler.tech",status:"active",account:{id:"22222222222222222222222222222222"}}],result_info:{total_count:1,total_pages:1}}' > "$case_dir/zone.json"
-  jq -n '{success:true,result:[range(1;1001)|{id:(("00000000000000000000000000000000"+(.|tostring))[-32:]),name:"devantler.tech",type:"TXT",content:("PRIVATE_FIXTURE_"+(.|tostring)),extra:{preserve:true}}],result_info:{page:1,per_page:1000,count:1000,total_count:1001,total_pages:2}}' > "$case_dir/page1.json"
-  jq -n '{success:true,result:[{id:"ffffffffffffffffffffffffffffffff",name:"mail.devantler.tech",type:"TXT",content:"PRIVATE_FIXTURE_LAST",extra:{preserve:true}}],result_info:{page:2,per_page:1000,count:1,total_count:1001,total_pages:2}}' > "$case_dir/page2.json"
+  : >"$case_dir/calls"
+  jq -n '{success:true,result:[{id:"11111111111111111111111111111111",name:"devantler.tech",status:"active",account:{id:"22222222222222222222222222222222"}}],result_info:{total_count:1,total_pages:1}}' >"$case_dir/zone.json"
+  jq -n '{success:true,result:[range(1;1001)|{id:(("00000000000000000000000000000000"+(.|tostring))[-32:]),name:"devantler.tech",type:"TXT",content:("PRIVATE_FIXTURE_"+(.|tostring)),extra:{preserve:true}}],result_info:{page:1,per_page:1000,count:1000,total_count:1001,total_pages:2}}' >"$case_dir/page1.json"
+  jq -n '{success:true,result:[{id:"ffffffffffffffffffffffffffffffff",name:"mail.devantler.tech",type:"TXT",content:"PRIVATE_FIXTURE_LAST",extra:{preserve:true}}],result_info:{page:2,per_page:1000,count:1,total_count:1001,total_pages:2}}' >"$case_dir/page2.json"
   case $scenario in
     wrong-ref) ref=refs/heads/unreviewed ;;
     wrong-event) event=pull_request ;;
@@ -59,19 +59,49 @@ run_case() {
     invalid-confirmation) confirmation='EXPORT_ENCRYPTED_DNS"; exit 0; #' ;;
     absent-token) credential='' ;;
     invalid-token) credential=$'AAAAAAAAAAAAAAAAAAAA\nheader="injected"' ;;
-    invalid-recipient) printf '%s\n' age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq > "$case_dir/recipient" ;;
+    invalid-recipient) printf '%s\n' age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq >"$case_dir/recipient" ;;
     existing-output) mkdir "$case_dir/out" ;;
-    invalid-json) printf 'not JSON' > "$case_dir/zone.json" ;;
-    ambiguous-zone) jq '.result += .result' "$case_dir/zone.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/zone.json" ;;
-    invalid-zone-id) jq '.result[0].id="../other"' "$case_dir/zone.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/zone.json" ;;
-    zero-records) jq '.result=[]|.result_info.count=0|.result_info.total_count=0' "$case_dir/page1.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page1.json" ;;
-    short-page) jq 'del(.result[0])' "$case_dir/page1.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page1.json" ;;
-    wrong-page) jq '.result_info.page=1' "$case_dir/page2.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page2.json" ;;
-    drift-total) jq '.result_info.total_count=1002' "$case_dir/page2.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page2.json" ;;
-    duplicate) jq '.result[0].id="00000000000000000000000000000001"' "$case_dir/page2.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page2.json" ;;
-    foreign-name) jq '.result[0].name="notdevantler.tech"' "$case_dir/page2.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page2.json" ;;
-    invalid-record-id) jq '.result[0].id="../other"' "$case_dir/page2.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page2.json" ;;
-    provider-error) jq '.success=false' "$case_dir/page2.json" > "$case_dir/mutant"; mv "$case_dir/mutant" "$case_dir/page2.json" ;;
+    invalid-json) printf 'not JSON' >"$case_dir/zone.json" ;;
+    ambiguous-zone)
+      jq '.result += .result' "$case_dir/zone.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/zone.json"
+      ;;
+    invalid-zone-id)
+      jq '.result[0].id="../other"' "$case_dir/zone.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/zone.json"
+      ;;
+    zero-records)
+      jq '.result=[]|.result_info.count=0|.result_info.total_count=0' "$case_dir/page1.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page1.json"
+      ;;
+    short-page)
+      jq 'del(.result[0])' "$case_dir/page1.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page1.json"
+      ;;
+    wrong-page)
+      jq '.result_info.page=1' "$case_dir/page2.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page2.json"
+      ;;
+    drift-total)
+      jq '.result_info.total_count=1002' "$case_dir/page2.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page2.json"
+      ;;
+    duplicate)
+      jq '.result[0].id="00000000000000000000000000000001"' "$case_dir/page2.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page2.json"
+      ;;
+    foreign-name)
+      jq '.result[0].name="example.net"' "$case_dir/page2.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page2.json"
+      ;;
+    invalid-record-id)
+      jq '.result[0].id="../other"' "$case_dir/page2.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page2.json"
+      ;;
+    provider-error)
+      jq '.success=false' "$case_dir/page2.json" >"$case_dir/mutant"
+      mv "$case_dir/mutant" "$case_dir/page2.json"
+      ;;
   esac
   set -- bash "$repo_root/scripts/export-dns-snapshot.sh"
   [[ $scenario != inherited-trace ]] || set -- bash -x "$repo_root/scripts/export-dns-snapshot.sh"
@@ -79,16 +109,26 @@ run_case() {
     GITHUB_EVENT_NAME="$event" GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR="$actor" GITHUB_REF="$ref" \
     GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GITHUB_RUN_ATTEMPT=1 \
     CONFIRMATION="$confirmation" CLOUDFLARE_API_TOKEN="$credential" \
-    RECIPIENT_FILE="$case_dir/recipient" OUTPUT_DIR="$case_dir/out" "$@" > "$case_dir/log" 2>&1 || rc=$?
-  [[ $rc == "$expected" ]] || { printf 'FAIL %s: exit %s\n' "$scenario" "$rc"; exit 1; }
-  [[ $(wc -l < "$case_dir/calls" | tr -d ' ') == "$calls" ]] || { printf 'FAIL %s: request count\n' "$scenario"; exit 1; }
+    RECIPIENT_FILE="$case_dir/recipient" OUTPUT_DIR="$case_dir/out" "$@" >"$case_dir/log" 2>&1 || rc=$?
+  [[ $rc == "$expected" ]] || {
+    printf 'FAIL %s: exit %s\n' "$scenario" "$rc"
+    exit 1
+  }
+  [[ $(wc -l <"$case_dir/calls" | tr -d ' ') == "$calls" ]] || {
+    printf 'FAIL %s: request count\n' "$scenario"
+    exit 1
+  }
   if grep -Eq 'AAAAAAAAAAAA|111111111111|222222222222|PRIVATE_FIXTURE_|Authorization:' "$case_dir/log"; then
-    printf 'FAIL %s: private log material\n' "$scenario"; exit 1
+    printf 'FAIL %s: private log material\n' "$scenario"
+    exit 1
   fi
   if [[ $expected == 0 ]]; then
     [[ $(find "$case_dir/out" -type f | wc -l | tr -d ' ') == 1 ]]
-    if grep -q PRIVATE_FIXTURE_ "$case_dir/out/dns-snapshot.json.age"; then echo 'FAIL: plaintext export'; exit 1; fi
-    age -d -i "$scratch/key" "$case_dir/out/dns-snapshot.json.age" > "$case_dir/decrypted.json"
+    if grep -q PRIVATE_FIXTURE_ "$case_dir/out/dns-snapshot.json.age"; then
+      echo 'FAIL: plaintext export'
+      exit 1
+    fi
+    age -d -i "$scratch/key" "$case_dir/out/dns-snapshot.json.age" >"$case_dir/decrypted.json"
     jq -e --slurpfile first "$case_dir/page1.json" --slurpfile last "$case_dir/page2.json" '
       .schema == 1 and .source_revision == "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       and .records == ($first[0].result+$last[0].result)
@@ -108,8 +148,8 @@ printf '%s\n' 'PASS: complete private DNS snapshots and rejected unsafe reads'
 
 workflow="$repo_root/.github/workflows/dns-snapshot.yaml"
 expression=$(jq -nr --arg path "$workflow" '"jsonencode(yamldecode(file(" + ($path|tojson) + ")))"')
-printf '%s\n' "$expression" | tofu -chdir="$scratch/parse" console -no-color > "$scratch/workflow-string.json"
-jq -r . "$scratch/workflow-string.json" > "$scratch/workflow.json"
+printf '%s\n' "$expression" | tofu -chdir="$scratch/parse" console -no-color >"$scratch/workflow-string.json"
+jq -r . "$scratch/workflow-string.json" >"$scratch/workflow.json"
 check_workflow() {
   jq -e '
     .permissions == {contents:"read"} and (.on|keys) == ["workflow_dispatch"]
@@ -135,11 +175,14 @@ check_workflow() {
   ' "$1" >/dev/null
 }
 check_workflow "$scratch/workflow.json"
-jq -r '.jobs.snapshot.steps[0].run' "$scratch/workflow.json" > "$scratch/guard.sh"
+jq -r '.jobs.snapshot.steps[0].run' "$scratch/workflow.json" >"$scratch/guard.sh"
 env GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1 CONFIRMATION=EXPORT_ENCRYPTED_DNS bash "$scratch/guard.sh"
 for mutation in '.permissions.contents="write"' '.on.push={}' '.jobs.snapshot.steps|=.[1:]' '.jobs.snapshot.steps[0].env.CLOUDFLARE_API_TOKEN="early"' '.jobs.snapshot.steps[4].with.path="/tmp"' '.jobs.snapshot.steps[4].with["retention-days"]=90'; do
-  jq "$mutation" "$scratch/workflow.json" > "$scratch/mutant.json"
-  if check_workflow "$scratch/mutant.json"; then echo 'FAIL: unsafe export workflow'; exit 1; fi
+  jq "$mutation" "$scratch/workflow.json" >"$scratch/mutant.json"
+  if check_workflow "$scratch/mutant.json"; then
+    echo 'FAIL: unsafe export workflow'
+    exit 1
+  fi
 done
 for scenario in wrong-ref wrong-actor retry wrong-event disabled; do
   ref=refs/heads/main actor=devantler attempt=1 event=workflow_dispatch confirmation=EXPORT_ENCRYPTED_DNS
@@ -150,6 +193,9 @@ for scenario in wrong-ref wrong-actor retry wrong-event disabled; do
     wrong-event) event=pull_request ;;
     disabled) confirmation='' ;;
   esac
-  if env GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR="$actor" GITHUB_RUN_ATTEMPT="$attempt" CONFIRMATION="$confirmation" bash "$scratch/guard.sh" >/dev/null 2>&1; then echo "FAIL: inline guard $scenario"; exit 1; fi
+  if env GITHUB_EVENT_NAME="$event" GITHUB_REF="$ref" GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR="$actor" GITHUB_RUN_ATTEMPT="$attempt" CONFIRMATION="$confirmation" bash "$scratch/guard.sh" >/dev/null 2>&1; then
+    echo "FAIL: inline guard $scenario"
+    exit 1
+  fi
 done
 printf '%s\n' 'PASS: encrypted export workflow boundaries'

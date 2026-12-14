@@ -20,27 +20,21 @@ finish() {
 trap finish EXIT
 trap 'exit 2' INT TERM
 
-[[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
-  ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
-  ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_ACTOR:-} == devantler && ${GITHUB_RUN_ATTEMPT:-} == 1 &&
-  ${RUNNER_ENVIRONMENT:-} == github-hosted && ${CONFIRMATION:-} == PLAN_PORTAL_JOURNAL &&
-  ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/portal-journal-plan.yaml@refs/heads/main &&
-  ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ ]] || stop
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(dirname -- "${BASH_SOURCE[0]}")/state-recovery-common.shlib"
+state_hosted_workflow portal-journal-plan.yaml &&
+  [[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
+    ${CONFIRMATION:-} == PLAN_PORTAL_JOURNAL && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ ]] || stop
 root=$1
-# shellcheck source=scripts/portal-journal-plan-common.sh
-source "$root/scripts/portal-journal-plan-common.sh"
+# shellcheck source=scripts/portal-journal-plan-common.shlib
+source "$root/scripts/portal-journal-plan-common.shlib"
 
 stage=configuration
 profile=${R2_BUCKET_PROFILE:-}
-bucket_profile "$profile" || stop
-bucket=$(bucket_profile_name "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
-jurisdiction=$(bucket_profile_jurisdiction "$profile") || stop
-creates=$(bucket_profile_creates "$profile") || stop
-# Only a bucket in a jurisdiction is addressed with the jurisdiction header.
-jurisdiction_header=()
-if [[ $jurisdiction != default ]]; then jurisdiction_header=(--header "cf-r2-jurisdiction: $jurisdiction"); fi
+profile_config=$(bucket_profile_config "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
+IFS=$'\t' read -r bucket jurisdiction creates <<<"$profile_config"
+mapfile -t jurisdiction_header < <(bucket_jurisdiction_header "$jurisdiction")
 [[ -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} && ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
-  $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
   -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
 if [[ -n ${DIAGNOSTIC_OUTPUT_DIR:-} ]]; then
   [[ $DIAGNOSTIC_OUTPUT_DIR == /* && $DIAGNOSTIC_OUTPUT_DIR != "$OUTPUT_DIR" &&
@@ -75,9 +69,7 @@ request() {
 require_bucket_absence() {
   local status
   status=$(request GET "r2/buckets/$bucket" "$scratch/bucket.json" "${jurisdiction_header[@]}") || return 1
-  [[ $status == 404 ]] && state_unique_json "$scratch/bucket.json" &&
-    jq -e '.success==false and .result==null and (.errors|type=="array" and length>0 and all(.[]; .code==10006))' \
-      "$scratch/bucket.json" >/dev/null 2>&1
+  state_bucket_absent "$status" "$scratch/bucket.json"
 }
 
 stage='bucket-absence'

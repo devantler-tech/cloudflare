@@ -96,7 +96,10 @@ reject retire "$retire_drift | .resource_drift[0].change.after.domain = \"other.
 reject retire "$retire_drift | .resource_drift[0].change.before.enabled = true" 'drift without the known private baseline'
 reject retire "$retire_drift | .resource_drift[0].change.after = (.resource_drift[0].change.after | .unknown = true)" 'non-visibility drift'
 
-if { plan publish; plan publish; } | check publish; then
+if {
+  plan publish
+  plan publish
+} | check publish; then
   echo 'The witness plan guard accepted more than one plan.' >&2
   exit 1
 fi

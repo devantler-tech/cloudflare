@@ -5,7 +5,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin"
-cat > "$scratch/bin/gh" <<'MOCK'
+cat >"$scratch/bin/gh" <<'MOCK'
 #!/usr/bin/env bash
 set -euo pipefail
 test -z "${CLOUDFLARE_API_TOKEN+x}"
@@ -54,39 +54,42 @@ export GITHUB_RUN_ID=123456789 GITHUB_SHA=11111111111111111111111111111111111111
 export BOOTSTRAP_MODE=check BOOTSTRAP_APPLY_EXIT=0 BOOTSTRAP_PLAN_EXIT=0
 # Exercise the real publisher with every network call replaced by the local gh double.
 publish() { bash "$root/scripts/publish-bootstrap-state.sh" "$root" "$root/recovery/state" "$1"; }
-publish checkpoint > "$scratch/stdout" 2> "$scratch/stderr"
-printf '%s\n' "$GITHUB_SHA" > "$scratch/head"
-publish result > "$scratch/stdout" 2> "$scratch/stderr"
+publish checkpoint >"$scratch/stdout" 2>"$scratch/stderr"
+printf '%s\n' "$GITHUB_SHA" >"$scratch/head"
+publish result >"$scratch/stdout" 2>"$scratch/stderr"
 jq -e '.variables.input.expectedHeadOid=="1111111111111111111111111111111111111111" and .variables.input.branch.repositoryNameWithOwner=="devantler-tech/cloudflare" and .variables.input.branch.branchName=="recovery/cloudflare-state-123456789" and (.variables.input.fileChanges.deletions // []|length)==0 and ([.variables.input.fileChanges.additions[].path]|sort)==[".github/recovery-receipts/state-bootstrap.json","recovery/state/configuration.json.age","recovery/state/manifest.json","recovery/state/state.json.age"]' "$scratch/graphql.json" >/dev/null
 for file in manifest.json state.json.age configuration.json.age; do
-  jq -r --arg path "recovery/state/$file" '.variables.input.fileChanges.additions[]|select(.path==$path)|.contents' "$scratch/graphql.json" | base64 --decode > "$scratch/returned"
+  jq -r --arg path "recovery/state/$file" '.variables.input.fileChanges.additions[]|select(.path==$path)|.contents' "$scratch/graphql.json" | base64 --decode >"$scratch/returned"
   cmp "$scratch/returned" "$root/recovery/state/$file"
 done
 if grep -q SYNTHETIC_TOKEN "$scratch/stdout" "$scratch/stderr" "$scratch/calls" "$scratch/graphql.json"; then exit 1; fi
 export CUSTODY_RUN=123456789 GITHUB_RUN_ID=987654321 BOOTSTRAP_MODE=apply
-publish verify > "$scratch/stdout" 2> "$scratch/stderr"
+publish verify >"$scratch/stdout" 2>"$scratch/stderr"
 export MOCK_CASE=failed-canary
-if publish verify > "$scratch/stdout" 2> "$scratch/stderr"; then exit 1; fi
+if publish verify >"$scratch/stdout" 2>"$scratch/stderr"; then exit 1; fi
 unset MOCK_CASE
 export GITHUB_RUN_ID=123456789 BOOTSTRAP_MODE=check
 for failure in unsigned stale api-error tag-error; do
   export MOCK_CASE=$failure
-  printf '%s\n' "$GITHUB_SHA" > "$scratch/head"
-  if publish result > "$scratch/stdout" 2> "$scratch/stderr"; then printf 'FAIL: accepted %s\n' "$failure" >&2; exit 1; fi
+  printf '%s\n' "$GITHUB_SHA" >"$scratch/head"
+  if publish result >"$scratch/stdout" 2>"$scratch/stderr"; then
+    printf 'FAIL: accepted %s\n' "$failure" >&2
+    exit 1
+  fi
   if grep -q 'CLOUDFLARE_STATE_PUBLICATION=VERIFIED' "$scratch/stdout"; then exit 1; fi
 done
 unset MOCK_CASE
 export GITHUB_REF=refs/heads/unreviewed
-: > "$scratch/calls"
-if publish checkpoint > "$scratch/stdout" 2> "$scratch/stderr"; then exit 1; fi
+: >"$scratch/calls"
+if publish checkpoint >"$scratch/stdout" 2>"$scratch/stderr"; then exit 1; fi
 test ! -s "$scratch/calls"
 export GITHUB_REF=refs/heads/main CONFIRMATION=CHECK_STATE_CUSTODY BOOTSTRAP_MODE=check OUTPUT_DIR="$scratch/driver-result"
-printf '%s\n' "$GITHUB_SHA" > "$scratch/head"
-bash "$root/scripts/apply-state-bootstrap.sh" "$root" > "$scratch/stdout" 2> "$scratch/stderr"
+printf '%s\n' "$GITHUB_SHA" >"$scratch/head"
+bash "$root/scripts/apply-state-bootstrap.sh" "$root" >"$scratch/stdout" 2>"$scratch/stderr"
 grep -q 'CLOUDFLARE_BOOTSTRAP_APPLY=VERIFIED mode=check provider_writes=0' "$scratch/stdout"
 for file in manifest.json state.json.age configuration.json.age; do cmp "$OUTPUT_DIR/state/$file" "$root/recovery/state/$file"; done
 export BOOTSTRAP_MODE=apply
-: > "$scratch/calls"
-if bash "$root/scripts/apply-state-bootstrap.sh" "$root" > "$scratch/stdout" 2> "$scratch/stderr"; then exit 1; fi
+: >"$scratch/calls"
+if bash "$root/scripts/apply-state-bootstrap.sh" "$root" >"$scratch/stdout" 2>"$scratch/stderr"; then exit 1; fi
 test ! -s "$scratch/calls"
 printf '%s\n' 'PASS: ciphertext-only recovery publication refuses unsigned, moved and incomplete custody'

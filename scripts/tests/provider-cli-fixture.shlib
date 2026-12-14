@@ -1,0 +1,121 @@
+# shellcheck shell=bash
+
+declare -A curl_args=()
+
+# These arguments can only address the synthetic routes in the calling stub.
+fixture_cloudflare_get() {
+  local mode=$1 header
+  shift
+  [[ -z ${CLOUDFLARE_API_TOKEN:-} ]]
+  curl_args=([url]='' [jurisdiction]=default [output]='' [write_out]='')
+  while (($#)); do
+    case $1 in
+      --disable | --silent) shift ;;
+      --fail)
+        [[ $mode == inventory ]]
+        shift
+        ;;
+      --config)
+        [[ $2 == - ]]
+        shift 2
+        ;;
+      --request)
+        [[ $2 == GET ]]
+        shift 2
+        ;;
+      --proto)
+        [[ $2 == '=https' ]]
+        shift 2
+        ;;
+      --noproxy)
+        [[ $2 == '*' ]]
+        shift 2
+        ;;
+      --max-redirs)
+        [[ $2 == 0 ]]
+        shift 2
+        ;;
+      --connect-timeout | --max-time | --max-filesize) shift 2 ;;
+      --header)
+        [[ $mode == inventory ]]
+        curl_args[jurisdiction]=${2#cf-r2-jurisdiction: }
+        shift 2
+        ;;
+      --output)
+        curl_args[output]=$2
+        shift 2
+        ;;
+      --write-out)
+        [[ $2 == '%{http_code}' ]]
+        curl_args[write_out]=$2
+        shift 2
+        ;;
+      --url)
+        curl_args[url]=$2
+        shift 2
+        ;;
+      *) exit 81 ;;
+    esac
+  done
+  IFS= read -r header
+  [[ -n ${curl_args[url]} && $header == 'header = "Authorization: Bearer AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' ]]
+}
+
+fixture_portal_curl_request() {
+  local token=$1
+  shift
+  curl_args=([authorization]="$(cat)" [header]='' [request_body]='' [signing]='')
+  while (($#)); do
+    case $1 in
+      --request)
+        curl_args[method]=$2
+        shift
+        ;;
+      --url)
+        curl_args[url]=$2
+        shift
+        ;;
+      --output)
+        curl_args[output]=$2
+        shift
+        ;;
+      --header)
+        curl_args[header]=$2
+        shift
+        ;;
+      --data-binary)
+        curl_args[request_body]=${2#@}
+        shift
+        ;;
+      --aws-sigv4)
+        curl_args[signing]=$2
+        shift
+        ;;
+    esac
+    shift
+  done
+  [[ -n ${curl_args[method]:-} && -n ${curl_args[url]:-} && -n ${curl_args[output]:-} ]]
+  prefix=https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  if [[ ${curl_args[url]} == "$prefix/"* ]]; then
+    [[ ${curl_args[authorization]} == "header = \"Authorization: Bearer $token\"" ]]
+  fi
+}
+
+# Confine the native runner scratch directory to the test's own workspace.
+fixture_portal_tmpfs() {
+  local bin=$1
+  printf '%s\n' "$2" >"$bin/tmpfs-pattern"
+  cat >"$bin/findmnt" <<'SH'
+#!/usr/bin/env bash
+[[ $* == '-n -o FSTYPE --target /dev/shm' ]] || exit 1
+printf '%s\n' tmpfs
+SH
+  cat >"$bin/mktemp" <<'SH'
+#!/usr/bin/env bash
+base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [[ $# == 2 && $1 == -d && $2 == "$(cat "$base/bin/tmpfs-pattern")" ]]; then
+  exec /usr/bin/mktemp -d "$base/runner.XXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"
+SH
+}

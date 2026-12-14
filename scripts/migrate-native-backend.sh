@@ -5,14 +5,17 @@ set +x
 set -euo pipefail
 umask 077
 stage=arguments writer='' reader='' child='' log='' workspace_probe=''
-fail() { printf 'NATIVE_STATE_MIGRATION=UNVERIFIED stage=%s\n' "$stage" >&2; exit 2; }
+fail() {
+  printf 'NATIVE_STATE_MIGRATION=UNVERIFIED stage=%s\n' "$stage" >&2
+  exit 2
+}
 # EOF aborts an unanswered native prompt. Drain output so its normal error path
 # can release locks before waiting; an unresponsive child has its own deadline.
 finish() {
   local rc=$?
   [[ -z "$writer" ]] || exec {writer}>&-
   if [[ -n "$reader" ]]; then
-    timeout 10 cat <&"$reader" >> "$log" 2>/dev/null || true
+    timeout 10 cat <&"$reader" >>"$log" 2>/dev/null || true
     exec {reader}<&-
   fi
   [[ -z "$child" ]] || wait "$child" 2>/dev/null || true
@@ -28,7 +31,7 @@ stage=environment
 while IFS= read -r name; do
   case "$name" in
     TF_IN_AUTOMATION) [[ ${TF_IN_AUTOMATION:-} == 1 ]] || fail ;;
-    TF_*|TOFU_*) fail ;;
+    TF_* | TOFU_*) fail ;;
   esac
 done < <(compgen -e)
 command -v timeout >/dev/null 2>&1 || fail
@@ -56,7 +59,7 @@ fi
 cp "$configuration" "$workspace_probe/backend.hcl"
 configuration="$workspace_probe/backend.hcl"
 stage=destination-initialize
-timeout --kill-after=10s 90 tofu -chdir="$workspace_probe" init -input=false -no-color -backend-config="$configuration" > "$3/destination-init.log" 2>&1 || fail
+timeout --kill-after=10s 90 tofu -chdir="$workspace_probe" init -input=false -no-color -backend-config="$configuration" >"$3/destination-init.log" 2>&1 || fail
 stage=destination-profile
 jq -e '.backend.type=="s3" or (.backend.type=="local" and
   (.backend.config.path|type=="string" and startswith("/")) and
@@ -80,7 +83,7 @@ if [[ $backend_type == s3 ]]; then
     $AWS_SESSION_TOKEN =~ ^[A-Za-z0-9._~+/=-]+$ ]] || fail
   script_directory=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
   stage=list-validator-build
-  GOWORK=off GOFLAGS='' GOTOOLCHAIN=local go build -trimpath -o "$workspace_probe/check-workspace-list" "$script_directory/check-native-workspace-list.go" > "$logs/list-validator-build.log" 2>&1 || fail
+  GOWORK=off GOFLAGS='' GOTOOLCHAIN=local go build -trimpath -o "$workspace_probe/check-workspace-list" "$script_directory/check-native-workspace-list.go" >"$logs/list-validator-build.log" 2>&1 || fail
 fi
 destination_workspaces() {
   stage=destination-workspaces
@@ -95,9 +98,9 @@ destination_workspaces() {
         --proto '=http,https' --noproxy '*' --max-redirs 0 --connect-timeout 10 --max-time 30 \
         --max-filesize 1048576 --silent --fail-with-body --output "$workspace_probe/list-response.xml" \
         --write-out '%{http_code}' --data-urlencode list-type=2 --data-urlencode "prefix=$workspace_prefix/" \
-        --url "$endpoint/$bucket" 2> "$logs/destination-list-error.log") || list_rc=$?
+        --url "$endpoint/$bucket" 2>"$logs/destination-list-error.log") || list_rc=$?
     [[ $list_status =~ ^[0-9]{3}$ ]] || return 1
-    printf 'status=%s curl_exit=%s\n' "$list_status" "$list_rc" > "$logs/destination-list-status.log"
+    printf 'status=%s curl_exit=%s\n' "$list_status" "$list_rc" >"$logs/destination-list-status.log"
     [[ $list_rc == 0 && $list_status == 200 ]] || return 1
     # A provider error can echo authentication data. Keep every raw response
     # outside retained evidence until success, content and confidentiality pass.
@@ -105,11 +108,11 @@ destination_workspaces() {
     grep -Fq -f <(printf '%s\n' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$AWS_SESSION_TOKEN") "$workspace_probe/list-response.xml" || sensitive_rc=$?
     [[ $sensitive_rc == 1 ]] || return 1
     stage=listing-validation
-    "$workspace_probe/check-workspace-list" "$bucket" "$workspace_prefix/" < "$workspace_probe/list-response.xml" > "$logs/destination-list-validation.log" 2>&1 || return 1
+    "$workspace_probe/check-workspace-list" "$bucket" "$workspace_prefix/" <"$workspace_probe/list-response.xml" >"$logs/destination-list-validation.log" 2>&1 || return 1
     cp "$workspace_probe/list-response.xml" "$logs/destination-list.xml" || return 1
   fi
   stage=destination-workspaces
-  timeout --kill-after=10s 30 tofu -chdir="$workspace_probe" workspace list -json > "$logs/destination-workspaces.json" 2> "$logs/destination-workspaces-error.log" || return 1
+  timeout --kill-after=10s 30 tofu -chdir="$workspace_probe" workspace list -json >"$logs/destination-workspaces.json" 2>"$logs/destination-workspaces-error.log" || return 1
   jq -se 'length==2 and .[0].type=="version" and .[1].type=="workspace_list" and
     .[1].current_workspace=="default" and .[1].workspaces==["default"]' "$logs/destination-workspaces.json" >/dev/null 2>&1
 }
@@ -121,7 +124,7 @@ destination_workspaces || fail
 if [[ $backend_type == s3 ]]; then
   stage=destination-state
   destination_rc=0
-  timeout --kill-after=10s 30 tofu -chdir="$workspace_probe" state pull > "$logs/destination-state.json" 2> "$logs/destination-state-error.log" || destination_rc=$?
+  timeout --kill-after=10s 30 tofu -chdir="$workspace_probe" state pull >"$logs/destination-state.json" 2>"$logs/destination-state-error.log" || destination_rc=$?
   empty_snapshot() {
     jq -e '.version==4 and
       (.serial|type=="number" and .>=0 and .==floor) and
@@ -136,10 +139,10 @@ if [[ $backend_type == s3 ]]; then
     stage=empty-initialize
     seed="$workspace_probe/empty-seed"
     mkdir "$seed"
-    printf 'terraform {\n  required_version = "= 1.12.6"\n  backend "s3" {}\n}\n' > "$seed/main.tf"
-    timeout --kill-after=10s 60 tofu -chdir="$seed" init -input=false -no-color -backend-config="$configuration" > "$logs/seed-init.log" 2>&1 || fail
-    timeout --kill-after=10s 60 tofu -chdir="$seed" plan -input=false -lock-timeout=0s -detailed-exitcode -no-color -out=empty.tfplan > "$logs/seed-plan.log" 2>&1 || fail
-    timeout 30 tofu -chdir="$seed" show -json empty.tfplan > "$logs/seed-plan.json" 2> "$logs/seed-show-error.log" || fail
+    printf 'terraform {\n  required_version = "= 1.12.6"\n  backend "s3" {}\n}\n' >"$seed/main.tf"
+    timeout --kill-after=10s 60 tofu -chdir="$seed" init -input=false -no-color -backend-config="$configuration" >"$logs/seed-init.log" 2>&1 || fail
+    timeout --kill-after=10s 60 tofu -chdir="$seed" plan -input=false -lock-timeout=0s -detailed-exitcode -no-color -out=empty.tfplan >"$logs/seed-plan.log" 2>&1 || fail
+    timeout 30 tofu -chdir="$seed" show -json empty.tfplan >"$logs/seed-plan.json" 2>"$logs/seed-show-error.log" || fail
     jq -e '.errored!=true and ((.deferred_changes // [])|length==0) and
       ((.resource_changes // [])|length==0) and ((.output_changes // {})|length==0) and
       ((.configuration.provider_config // {})|length==0) and
@@ -150,8 +153,8 @@ if [[ $backend_type == s3 ]]; then
       ((.prior_state.values.root_module.resources // [])|length==0) and
       ((.prior_state.values.root_module.child_modules // [])|length==0)
     ' "$logs/seed-plan.json" >/dev/null 2>&1 || fail
-    timeout --kill-after=10s 60 tofu -chdir="$seed" apply -input=false -lock-timeout=0s -no-color empty.tfplan > "$logs/seed-apply.log" 2>&1 || fail
-    timeout 30 tofu -chdir="$seed" state pull > "$logs/seed-state.json" 2> "$logs/seed-pull-error.log" || fail
+    timeout --kill-after=10s 60 tofu -chdir="$seed" apply -input=false -lock-timeout=0s -no-color empty.tfplan >"$logs/seed-apply.log" 2>&1 || fail
+    timeout 30 tofu -chdir="$seed" state pull >"$logs/seed-state.json" 2>"$logs/seed-pull-error.log" || fail
     empty_snapshot "$logs/seed-state.json" || fail
     jq -e '.lineage|type=="string" and test("^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")' "$logs/seed-state.json" >/dev/null 2>&1 || fail
     destination_workspaces || fail
@@ -175,13 +178,20 @@ while true; do
   read_rc=0
   IFS= read -r -N 1 -t 30 -u "$reader" character || read_rc=$?
   if [[ $read_rc != 0 ]]; then
-    if [[ $read_rc != 1 ]]; then stage=stream; refused=true; fi
+    if [[ $read_rc != 1 ]]; then
+      stage=stream
+      refused=true
+    fi
     break
   fi
-  printf '%s' "$character" >> "$log"
+  printf '%s' "$character" >>"$log"
   buffer+=$character
   total=$((total + 1))
-  if [[ $total -gt 1048576 ]]; then stage=output; refused=true; break; fi
+  if [[ $total -gt 1048576 ]]; then
+    stage=output
+    refused=true
+    break
+  fi
   if [[ "$buffer" == *'Enter a value:' ]]; then
     if [[ $answers == 0 && "$buffer" == *'Do you want to copy existing state to the new backend?'* &&
       "$buffer" == *'No existing state was found'* && "${buffer,,}" != *'overwrite'* &&

@@ -4,8 +4,8 @@ set +x
 set -euo pipefail
 umask 077
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=scripts/state-recovery-common.sh
-source "$script_dir/state-recovery-common.sh"
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$script_dir/state-recovery-common.shlib"
 [[ $# == 7 ]] || state_fail arguments
 root=$1 state_file=$2 configuration_file=$3 output=$4 source_commit=$5 source_run=$6 captured_at=$7
 [[ -d "$root" && ! -L "$root" && ! -e "$output" && ! -L "$output" ]] || state_fail directory
@@ -13,7 +13,7 @@ recipient=$(state_recipient "$root")
 [[ "$source_commit" =~ ^[a-f0-9]{40}$ && "$source_run" =~ ^[1-9][0-9]{0,15}$ ]] || state_fail source
 jq -n -e --arg run "$source_run" --arg captured "$captured_at" '($run|tonumber)<9007199254740992 and ($captured|fromdateiso8601|todateiso8601)==$captured' >/dev/null 2>&1 || state_fail source
 for file in "$state_file" "$configuration_file"; do
-  [[ -f "$file" && ! -L "$file" && $(wc -c < "$file") -le 16777216 ]] || state_fail input
+  [[ -f "$file" && ! -L "$file" && $(wc -c <"$file") -le 16777216 ]] || state_fail input
 done
 private=$(mktemp -d)
 owned_output=false
@@ -35,14 +35,14 @@ lineage=$(jq -er .lineage "$private/state.json")
 serial=$(jq -er .serial "$private/state.json")
 account=$(jq -er .account_id "$private/configuration.json")
 zone=$(jq -er .zone_name "$private/configuration.json")
-printf '%s' "$account" > "$private/account"
-printf '%s' "$zone" > "$private/zone"
+printf '%s' "$account" >"$private/account"
+printf '%s' "$zone" >"$private/zone"
 jq -n --arg recipient "$recipient" --arg sourceCommit "$source_commit" --argjson sourceRun "$source_run" --arg capturedAt "$captured_at" \
   --arg lineage "$lineage" --argjson serial "$serial" \
   --arg stateCiphertextSha256 "$(state_hash "$private/state.json.age")" --arg configurationCiphertextSha256 "$(state_hash "$private/configuration.json.age")" \
   --arg statePlaintextSha256 "$(state_hash "$private/state.json")" --arg configurationPlaintextSha256 "$(state_hash "$private/configuration.json")" \
   --arg accountIdSha256 "$(state_hash "$private/account")" --arg zoneNameSha256 "$(state_hash "$private/zone")" \
-  '{schemaVersion:1,kind:"cloudflare-state-recovery",capturedAt:$capturedAt,sourceCommit:$sourceCommit,sourceRun:$sourceRun,recipient:$recipient,lineage:$lineage,serial:$serial,accountIdSha256:$accountIdSha256,zoneNameSha256:$zoneNameSha256,stateCiphertextSha256:$stateCiphertextSha256,configurationCiphertextSha256:$configurationCiphertextSha256,statePlaintextSha256:$statePlaintextSha256,configurationPlaintextSha256:$configurationPlaintextSha256}' > "$private/manifest.json"
+  '{schemaVersion:1,kind:"cloudflare-state-recovery",capturedAt:$capturedAt,sourceCommit:$sourceCommit,sourceRun:$sourceRun,recipient:$recipient,lineage:$lineage,serial:$serial,accountIdSha256:$accountIdSha256,zoneNameSha256:$zoneNameSha256,stateCiphertextSha256:$stateCiphertextSha256,configurationCiphertextSha256:$configurationCiphertextSha256,statePlaintextSha256:$statePlaintextSha256,configurationPlaintextSha256:$configurationPlaintextSha256}' >"$private/manifest.json"
 # Reserve a new destination; never overwrite an existing recovery generation.
 mkdir "$output" 2>/dev/null || state_fail destination
 owned_output=true

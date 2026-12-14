@@ -1,16 +1,16 @@
-#!/usr/bin/env bash
-# shellcheck source=scripts/r2-backend-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend-common.sh"
+# shellcheck shell=bash
+# shellcheck source=scripts/r2-backend-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend-common.shlib"
 
 # Each reviewed bucket addition has a fixed profile: its declaration, its
 # jurisdiction and the number of resources its plan creates. The portal
 # journal's name is private. The recovery and witness buckets have fixed names.
 bucket_profile() { [[ ${1:-} == portal-journal || ${1:-} == platform-recovery || ${1:-} == witness-discovery ]]; }
 bucket_profile_jurisdiction() {
-  case ${1:-} in portal-journal) printf eu ;; platform-recovery|witness-discovery) printf default ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal) printf eu ;; platform-recovery | witness-discovery) printf default ;; *) return 1 ;; esac
 }
 bucket_profile_creates() {
-  case ${1:-} in portal-journal|witness-discovery) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal | witness-discovery) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
 }
 bucket_profile_name() {
   local profile=$1 private=${2:-}
@@ -20,6 +20,19 @@ bucket_profile_name() {
     witness-discovery) printf world-at-ruin-witness-discovery ;;
     *) return 1 ;;
   esac
+}
+
+bucket_profile_config() {
+  local profile=$1 name jurisdiction creates
+  name=$(bucket_profile_name "$profile" "$2") || return 1
+  [[ $name =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $name != cloudflare-bootstrap-state ]] || return 1
+  jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
+  creates=$(bucket_profile_creates "$profile") || return 1
+  printf '%s\t%s\t%s\n' "$name" "$jurisdiction" "$creates"
+}
+
+bucket_jurisdiction_header() {
+  if [[ $1 != default ]]; then printf '%s\n' --header "cf-r2-jurisdiction: $1"; fi
 }
 
 # Derive the new bucket from the authenticated retained variables. The bucket
@@ -60,7 +73,7 @@ bucket_provision_plan() {
       jq -se --arg account "$account" --arg operation provision \
         -f "$root/scripts/check-witness-discovery-plan.jq" "$plan"
       ;;
-    portal-journal|platform-recovery)
+    portal-journal | platform-recovery)
       jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" \
         -f "$root/scripts/check-portal-journal-plan.jq" "$plan"
       ;;
