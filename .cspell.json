@@ -3,6 +3,8 @@
   "language": "en,en-GB",
   "words": [
     "argjson",
+    "botantler",
+    "chainguard",
     "chdir",
     "checkpointed",
     "ciphertext",
@@ -45,6 +47,7 @@
     "nondecreasing",
     "nonsymlink",
     "noproxy",
+    "octo",
     "pipefail",
     "rawfile",
     "readback",

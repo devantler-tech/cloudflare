@@ -1,0 +1,4 @@
+# GitHub publishes discovery at the well-known path, while the trust policy uses the issuer identifier.
+remap = [
+  '^https[:]//token[.]actions[.]githubusercontent[.]com/?$ https://token.actions.githubusercontent.com/.well-known/openid-configuration',
+]

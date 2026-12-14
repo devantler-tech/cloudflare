@@ -82,8 +82,8 @@ You need:
 - [ShellCheck](https://github.com/koalaman/shellcheck#installing), `jq`, and
   [age](https://github.com/FiloSottile/age) (`age` and `age-keygen` on `PATH`;
   CI verifies the pinned 1.3.2 release archive before using it);
-- Bash 5 or newer as `bash` on `PATH`, GNU coreutils `timeout`, Go, and curl
-  with AWS V4 signing support; and
+- Bash 5 or newer as `bash` on `PATH`, GNU coreutils `timeout`, Go, curl
+  with AWS V4 signing support, `zip`, and `unzip`; and
 - network access to `registry.opentofu.org` and to GitHub's release downloads,
   where OpenTofu fetches the pinned Cloudflare provider on the first run.
 

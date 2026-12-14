@@ -17,6 +17,7 @@ bash scripts/tests/test-witness-discovery-domain.sh
 bash scripts/tests/test-portal-journal-proposal.sh
 bash scripts/tests/test-portal-journal-plan-receipt.sh
 bash scripts/tests/test-portal-journal-apply.sh
+bash scripts/tests/test-portal-rehearsal-sessions.sh
 bash scripts/tests/test-cloudflare-connection.sh
 bash scripts/tests/test-dns-snapshot.sh
 bash scripts/tests/test-bootstrap-inventory.sh
