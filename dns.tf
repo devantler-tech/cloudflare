@@ -48,15 +48,57 @@ removed {
   }
 }
 
-resource "cloudflare_dns_record" "ksail_docs" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "ksail.devantler.tech"
-  type     = "CNAME"
-  content  = "devantler-tech.github.io"
-  ttl      = 1
-  proxied  = false
-  comment  = "GitHub Pages"
-  settings = { flatten_cname = false }
+# These record sets move to the platform's external-dns, which declares each
+# one in this tenant's `zone` DNSEndpoint (ADR 0003, decision 6). This first of
+# three changes forgets them: they stay in Cloudflare, and neither OpenTofu nor
+# external-dns writes them until the next change creates their ownership
+# records.
+removed {
+  from = cloudflare_dns_record.ksail_docs
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.mail_dmarc
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.github_organization_verification
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.github_pages_verification_personal
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.github_pages_verification_organization
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.visual_studio_marketplace_verification
+
+  lifecycle {
+    destroy = false
+  }
 }
 
 # Company Email is delivered to the platform's own mail server
@@ -87,16 +129,6 @@ resource "cloudflare_dns_record" "mail_spf" {
   settings = {}
 }
 
-resource "cloudflare_dns_record" "mail_dmarc" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_dmarc.devantler.tech"
-  type     = "TXT"
-  content  = "\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""
-  ttl      = 1
-  proxied  = false
-  settings = {}
-}
-
 resource "cloudflare_dns_record" "apple_domain" {
   zone_id  = cloudflare_zone.primary.id
   name     = "devantler.tech"
@@ -121,46 +153,3 @@ resource "cloudflare_dns_record" "apple_business_verification" {
   settings = {}
 }
 
-resource "cloudflare_dns_record" "github_organization_verification" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_gh-devantler-tech-o.devantler.tech"
-  type     = "TXT"
-  content  = "\"05ddf7694b\""
-  ttl      = 1
-  proxied  = false
-  comment  = "GitHub Organization Challenge"
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "github_pages_verification_personal" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_github-pages-challenge-devantler.devantler.tech"
-  type     = "TXT"
-  content  = "\"543a342b74e6ce2f3f31b118a5ead2\""
-  ttl      = 1
-  proxied  = false
-  comment  = "GitHub Pages Challenge"
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "github_pages_verification_organization" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_github-pages-challenge-devantler-tech.devantler.tech"
-  type     = "TXT"
-  content  = "\"95af3e964364c659e04e4fbc58cce9\""
-  ttl      = 1
-  proxied  = false
-  comment  = "GitHub Pages Challenge"
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "visual_studio_marketplace_verification" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_visual-studio-marketplace-devantler.devantler.tech"
-  type     = "TXT"
-  content  = "\"e403e2c7-8fd4-4721-847b-23a083f773a6\""
-  ttl      = 1
-  proxied  = false
-  comment  = "Visual Studio Marketplace"
-  settings = {}
-}

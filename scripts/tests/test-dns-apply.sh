@@ -50,7 +50,8 @@ jq -n --arg zone "$zone" '{zone:{id:$zone}, records:[
   {id:"0000000000000000000000000000000a",name:"sig1._domainkey.devantler.tech",type:"CNAME",content:"dkim.example.test"},
   {id:"0000000000000000000000000000000b",name:"sig2._domainkey.devantler.tech",type:"CNAME",content:"dkim2.example.test"},
   {id:"0000000000000000000000000000000c",name:"www.devantler.tech",type:"A",content:"192.0.2.10"},
-  {id:"0000000000000000000000000000000d",name:"www.devantler.tech",type:"AAAA",content:"2001:db8::10"}
+  {id:"0000000000000000000000000000000d",name:"www.devantler.tech",type:"AAAA",content:"2001:db8::10"},
+  {id:"0000000000000000000000000000000e",name:"_dmarc.devantler.tech",type:"TXT",content:"\"v=DMARC1; p=none\""}
 ]}' >"$scratch/snapshot.json"
 create() { jq -n --arg address "$1" --arg name "$2" --arg type "$3" --arg content "$4" \
   '{address:$address,mode:"managed",type:"cloudflare_dns_record",change:{actions:["create"],after:{name:$name,type:$type,content:$content}}}'; }
@@ -208,11 +209,39 @@ printf '%s\n' '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},
   printf '%s\n' "$noop_import"
   marker _externaldns.www.devantler.tech
 } | reject "typeless marker for listed records"
+# TXT and underscore-named record sets hand over the same way, each claimed
+# only by its own typed marker.
+printf '%s\n' '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"CNAME","name":"sig2._domainkey.devantler.tech"}]}' >"$scratch/handover.json"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.cname-sig2._domainkey.devantler.tech
+} | plan | check
+printf '%s\n' '{"externalDnsHandover":[{"type":"TXT","name":"_dmarc.devantler.tech"}]}' >"$scratch/handover.json"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.txt-_dmarc.devantler.tech
+} | plan | check
+for name in _externaldns._dmarc.devantler.tech _externaldns.cname-_dmarc.devantler.tech _externaldns.txt-devantler.tech; do
+  {
+    printf '%s\n' "$noop_import"
+    marker "$name"
+  } | reject "marker beyond the listed _dmarc TXT set $name"
+done
+# Every invalid list is refused whole, even beside a valid entry. The list never
+# names an ownership record, a certificate challenge, which stays with its
+# issuer, or the apex, whose ownership record external-dns would name outside
+# the zone (_externaldns.txt-devantler.tech). MX records are not handed over.
 twenty_one=$(jq -cn '{externalDnsHandover:([{type:"A",name:"www.devantler.tech"}] + [range(20)|{type:"A",name:"h\(.).devantler.tech"}])}')
-for list in '{"externalDnsHandover":[{"type":"a","name":"www.devantler.tech"}]}' '{"externalDnsHandover":[{"type":"TXT","name":"devantler.tech"}]}' \
+for list in '{"externalDnsHandover":[{"type":"a","name":"www.devantler.tech"}]}' \
   '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech","extra":1}]}' '{"other":[]}' \
   '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"}],"extra":1}' "$twenty_one" \
-  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"CNAME","name":"sig2._domainkey.devantler.tech"}]}'; do
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"SRV","name":"_sip._tcp.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"A","name":"*.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"_externaldns.a-portal.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"_ACME-challenge.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"Devantler.Tech."}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"MX","name":"mail.devantler.tech"}]}'; do
   printf '%s\n' "$list" >"$scratch/handover.json"
   {
     printf '%s\n' "$noop_import"
@@ -506,9 +535,25 @@ declares mail_mx_01 priority 10
 declares mail_spf name '"devantler.tech"'
 declares mail_spf type '"TXT"'
 declares mail_spf content '"\"v=spf1 -all\""'
-declares mail_dmarc name '"_dmarc.devantler.tech"'
-declares mail_dmarc type '"TXT"'
-declares mail_dmarc content '"\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""'
+# The record sets that move to the platform's external-dns (ADR 0003, decision 6):
+# OpenTofu forgets each without destroying it, and this tenant's DNSEndpoint keeps
+# declaring it. The DMARC record keeps its exact value there.
+forgets() {
+  awk -v from="cloudflare_dns_record.$1" '
+    /^removed \{/ { inb = 1; hit = 0; keep = 0; next }
+    inb && $1 == "from" && $3 == from { hit = 1 }
+    inb && $1 == "destroy" && $3 == "false" { keep = 1 }
+    inb && /^\}/ { if (hit && keep) found = 1; inb = 0 }
+    END { exit !found }' "$root/dns.tf" || need "$1 is forgotten without being destroyed"
+}
+for record in ksail_docs mail_dmarc github_organization_verification \
+  github_pages_verification_personal github_pages_verification_organization \
+  visual_studio_marketplace_verification; do
+  forgets "$record"
+done
+grep -qF -- "- '\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\"'" \
+  < <(grep -A4 -F -- '- dnsName: _dmarc.devantler.tech' "$root/deploy/dns-endpoint.yaml") ||
+  need 'the DNSEndpoint declares the DMARC record'
 # iCloud neither receives nor sends for the domain, in any case or position.
 if grep -qi 'icloud' < <(sed -E 's/(^|[[:space:]])#.*//' "$root"/*.tf); then
   need 'no record names iCloud'
