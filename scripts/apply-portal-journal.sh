@@ -29,17 +29,12 @@ source "$root/scripts/portal-journal-apply-common.shlib"
 
 stage=configuration
 profile=${R2_BUCKET_PROFILE:-}
-bucket_profile "$profile" || stop
-bucket=$(bucket_profile_name "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
-jurisdiction=$(bucket_profile_jurisdiction "$profile") || stop
-creates=$(bucket_profile_creates "$profile") || stop
-# Only a bucket in a jurisdiction is addressed with the jurisdiction header.
-jurisdiction_header=()
-if [[ $jurisdiction != default ]]; then jurisdiction_header=(--header "cf-r2-jurisdiction: $jurisdiction"); fi
+profile_config=$(bucket_profile_config "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
+IFS=$'\t' read -r bucket jurisdiction creates <<<"$profile_config"
+mapfile -t jurisdiction_header < <(bucket_jurisdiction_header "$jurisdiction")
 [[ ${PLAN_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ && ${PLAN_RECEIPT_SHA256:-} =~ ^[a-f0-9]{64}$ &&
   -n ${GH_TOKEN:-} && -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} &&
   ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
-  $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
   -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
 for tool in jq curl age tofu timeout shasum findmnt gh; do command -v "$tool" >/dev/null 2>&1 || stop; done
 [[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || stop
@@ -60,9 +55,7 @@ export GH_CONFIG_DIR="$scratch/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 
 gh api "repos/devantler-tech/cloudflare/actions/runs/$CUSTODY_RUN_ID" >"$scratch/custody-run.json" 2>/dev/null || stop
 portal_journal_workflow_run "$scratch/custody-run.json" "$GITHUB_SHA" "$CUSTODY_RUN_ID" "$GITHUB_RUN_ID" \
   .github/workflows/portal-journal-custody.yaml || stop
-gh run download "$CUSTODY_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
-  --dir "$scratch/custody" >/dev/null 2>&1 || stop
-portal_journal_custody_receipt "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
+portal_journal_download_custody "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
 
 stage='plan-receipt'
 gh api "repos/devantler-tech/cloudflare/actions/runs/$PLAN_RUN_ID" >"$scratch/plan-run.json" 2>/dev/null || stop

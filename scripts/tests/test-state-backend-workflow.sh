@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+# shellcheck source=scripts/tests/workflow-dispatch-fixture.shlib
+source "$root/scripts/tests/workflow-dispatch-fixture.shlib"
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/parse"
@@ -20,10 +22,7 @@ jq -e '
 # Refuse each unauthorized context before reading credentials or invoking tools.
 for scenario in ref actor repository event attempt confirmation runner; do
   (
-    export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
-    export GITHUB_ACTOR=devantler GITHUB_REPOSITORY=devantler-tech/cloudflare
-    export GITHUB_RUN_ATTEMPT=1 GITHUB_RUN_ID=123456789 GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    export CONFIRMATION=VERIFY_STATE_BACKEND RUNNER_ENVIRONMENT=github-hosted
+    cloudflare_dispatch_fixture VERIFY_STATE_BACKEND
     case "$scenario" in
       ref) GITHUB_REF=refs/heads/unreviewed ;;
       actor) GITHUB_ACTOR=unapproved ;;

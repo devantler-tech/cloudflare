@@ -78,9 +78,7 @@ source_is_current || stop
 github_api "actions/runs/$CUSTODY_RUN_ID" >"$scratch/custody-run.json" || stop
 portal_journal_workflow_run "$scratch/custody-run.json" "$GITHUB_SHA" "$CUSTODY_RUN_ID" "$GITHUB_RUN_ID" \
   .github/workflows/portal-journal-custody.yaml || stop
-gh run download "$CUSTODY_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
-  --dir "$scratch/custody" >/dev/null 2>&1 || stop
-portal_journal_custody_receipt "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
+portal_journal_download_custody "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
 
 stage=receipt
 trial_run=$GITHUB_RUN_ID

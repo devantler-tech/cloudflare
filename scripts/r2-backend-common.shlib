@@ -13,6 +13,54 @@ backend_release_scratch() {
 # Pure validation shared by the confirmed backend proof and its negative tests.
 # shellcheck source=scripts/state-recovery-common.shlib
 source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/state-recovery-common.shlib"
+
+# Pass the token over stdin and retain only status and numeric API error codes.
+backend_api_request() {
+  local token=$1 http_log=$2 method=$3 url=$4 response=$5 body=${6:-} status rc=0
+  local -a args=(--request "$method" --url "$url" --output "$response")
+  if [[ -n $body ]]; then args+=(--header 'Content-Type: application/json' --data-binary "@$body"); fi
+  status=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
+      --connect-timeout 10 --max-time 30 --max-filesize 32768 --silent --fail-with-body \
+      --write-out '%{http_code}' "${args[@]}" 2>/dev/null) || rc=$?
+  if [[ $status =~ ^[0-9]{3}$ ]]; then printf 'status=%s curl_exit=%s\n' "$status" "$rc" >>"$http_log"; fi
+  jq -r '.errors[]?.code | select(type=="number") | "provider_code=\(.)"' "$response" >>"$http_log" 2>/dev/null || true
+  [[ $rc == 0 && $status == 200 ]] && state_unique_json "$response" &&
+    jq -e '.success==true and (.errors==null or .errors==[])' "$response" >/dev/null 2>&1
+}
+
+# OpenTofu gets a short-lived backend session and only provider steps get the
+# account token. Keep the rest of the runner environment out of native tools.
+backend_with_session() (
+  while IFS= read -r name; do [[ $name == PATH ]] || unset "$name"; done < <(compgen -e)
+  export HOME="$2/home" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1 AWS_EC2_METADATA_DISABLED=true
+  AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$2/session.json") || return 1
+  AWS_SECRET_ACCESS_KEY=$(jq -er .result.secretAccessKey "$2/session.json") || return 1
+  AWS_SESSION_TOKEN=$(jq -er .result.sessionToken "$2/session.json") || return 1
+  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  if [[ $1 == provider ]]; then local -x "CLOUDFLARE_API_TOKEN=$3"; fi
+  shift 3
+  "$@"
+)
+
+backend_write_config() {
+  local output=$1 account=$2 state_key=$3 workspace_prefix=$4
+  cat >"$output" <<HCL
+bucket = "cloudflare-bootstrap-state"
+key = "$state_key"
+workspace_key_prefix = "$workspace_prefix"
+region = "auto"
+endpoints = { s3 = "https://$account.r2.cloudflarestorage.com" }
+use_path_style = true
+skip_credentials_validation = true
+skip_region_validation = true
+skip_requesting_account_id = true
+skip_metadata_api_check = true
+skip_s3_checksum = true
+use_lockfile = true
+HCL
+}
+
 # gh trims final line endings from stdin secrets. Restore only a missing native
 # JSON capture LF; authentication still requires the full reviewed byte digest.
 backend_configuration_input() {

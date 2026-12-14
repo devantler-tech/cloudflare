@@ -56,19 +56,7 @@ root_token=${CLOUDFLARE_API_TOKEN:-}
 unset CLOUDFLARE_API_TOKEN
 [[ ${#root_token} -ge 20 && ${#root_token} -le 512 && $root_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop
 # The account token reaches curl only through an inherited input pipe.
-request() {
-  local method=$1 url=$2 response=$3 body=${4:-} status rc=0
-  local -a args=(--request "$method" --url "$url" --output "$response")
-  if [[ -n $body ]]; then args+=(--header 'Content-Type: application/json' --data-binary "@$body"); fi
-  status=$(printf 'header = "Authorization: Bearer %s"\n' "$root_token" |
-    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
-      --connect-timeout 10 --max-time 30 --max-filesize 32768 --silent --fail-with-body \
-      --write-out '%{http_code}' "${args[@]}" 2>/dev/null) || rc=$?
-  if [[ $status =~ ^[0-9]{3}$ ]]; then printf 'status=%s curl_exit=%s\n' "$status" "$rc" >>"$scratch/evidence/http.log"; fi
-  jq -r '.errors[]?.code | select(type=="number") | "provider_code=\(.)"' "$response" >>"$scratch/evidence/http.log" 2>/dev/null || true
-  [[ $rc == 0 && $status == 200 ]] && state_unique_json "$response" &&
-    jq -e '.success==true and (.errors==null or .errors==[])' "$response" >/dev/null 2>&1
-}
+request() { backend_api_request "$root_token" "$scratch/evidence/http.log" "$@"; }
 request GET "https://api.cloudflare.com/client/v4/accounts/$account/tokens/verify" "$scratch/parent.json" || stop
 parent=$(jq -er 'if .result.status=="active" and (.result.id|type=="string" and test("^[a-f0-9]{32}$")) then .result.id else error("invalid parent") end' "$scratch/parent.json" 2>/dev/null) || stop
 jq -n --arg parent "$parent" '{parentAccessKeyId:$parent,bucket:"cloudflare-bootstrap-state",permission:"object-read-write",ttlSeconds:900,prefixes:["cloudflare/"]}' >"$scratch/request.json"
@@ -83,18 +71,7 @@ new_session || stop
 unset parent
 # OpenTofu gets only the short-lived state session, plus the account token for
 # provider steps. Nothing else from the runner environment reaches it.
-native() (
-  local provider_mode=$1
-  shift
-  while IFS= read -r name; do [[ $name == PATH ]] || unset "$name"; done < <(compgen -e)
-  export HOME="$scratch/home" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1 AWS_EC2_METADATA_DISABLED=true
-  AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$scratch/session.json")
-  AWS_SECRET_ACCESS_KEY=$(jq -er .result.secretAccessKey "$scratch/session.json")
-  AWS_SESSION_TOKEN=$(jq -er .result.sessionToken "$scratch/session.json")
-  export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
-  if [[ $provider_mode == provider ]]; then export CLOUDFLARE_API_TOKEN="$root_token"; fi
-  "$@"
-)
+native() { backend_with_session "$1" "$scratch" "$root_token" "${@:2}"; }
 tf() { native "$1" timeout --kill-after=10s 300 tofu -chdir="$scratch/work" "${@:2}"; }
 # Plan to a saved file and render it as JSON in private evidence.
 plan_json() {
@@ -118,20 +95,7 @@ for file in "$root"/*.tf "$root/.terraform.lock.hcl"; do
   cp "$file" "$scratch/work/"
 done
 cp "$scratch/configuration.json" "$scratch/work/production.auto.tfvars.json"
-cat >"$scratch/backend.hcl" <<HCL
-bucket = "cloudflare-bootstrap-state"
-key = "cloudflare/production.tfstate"
-workspace_key_prefix = "cloudflare/workspaces"
-region = "auto"
-endpoints = { s3 = "https://$account.r2.cloudflarestorage.com" }
-use_path_style = true
-skip_credentials_validation = true
-skip_region_validation = true
-skip_requesting_account_id = true
-skip_metadata_api_check = true
-skip_s3_checksum = true
-use_lockfile = true
-HCL
+backend_write_config "$scratch/backend.hcl" "$account" cloudflare/production.tfstate cloudflare/workspaces
 stage=runtime-version
 tf local version -json >"$scratch/evidence/version.json" 2>/dev/null || stop
 jq -e '.terraform_version=="1.12.6"' "$scratch/evidence/version.json" >/dev/null 2>&1 || stop

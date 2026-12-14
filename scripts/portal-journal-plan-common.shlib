@@ -22,6 +22,19 @@ bucket_profile_name() {
   esac
 }
 
+bucket_profile_config() {
+  local profile=$1 name jurisdiction creates
+  name=$(bucket_profile_name "$profile" "$2") || return 1
+  [[ $name =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $name != cloudflare-bootstrap-state ]] || return 1
+  jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
+  creates=$(bucket_profile_creates "$profile") || return 1
+  printf '%s\t%s\t%s\n' "$name" "$jurisdiction" "$creates"
+}
+
+bucket_jurisdiction_header() {
+  if [[ $1 != default ]]; then printf '%s\n' --header "cf-r2-jurisdiction: $1"; fi
+}
+
 # Derive the new bucket from the authenticated retained variables. The bucket
 # name is the only new input, and the retained state bucket stays bound. The
 # retained variables may already hold earlier reviewed additions; the result

@@ -22,6 +22,14 @@ portal_journal_plan_run() {
   portal_journal_workflow_run "$@" .github/workflows/portal-journal-plan.yaml
 }
 
+# Called after the prerequisite run and its protected source have been checked.
+portal_journal_download_custody() {
+  local root=$1 directory=$2 source=$3 run=$4
+  gh run download "$run" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
+    --dir "$directory" >/dev/null 2>&1 || return 1
+  portal_journal_custody_receipt "$root" "$directory" "$source" "$run"
+}
+
 # Verify the successful custody workflow's independent artifact readback,
 # including the full ciphertext files currently retained in the signed tree.
 portal_journal_custody_receipt() {

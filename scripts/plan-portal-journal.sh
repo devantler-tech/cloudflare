@@ -32,15 +32,10 @@ source "$root/scripts/portal-journal-plan-common.shlib"
 
 stage=configuration
 profile=${R2_BUCKET_PROFILE:-}
-bucket_profile "$profile" || stop
-bucket=$(bucket_profile_name "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
-jurisdiction=$(bucket_profile_jurisdiction "$profile") || stop
-creates=$(bucket_profile_creates "$profile") || stop
-# Only a bucket in a jurisdiction is addressed with the jurisdiction header.
-jurisdiction_header=()
-if [[ $jurisdiction != default ]]; then jurisdiction_header=(--header "cf-r2-jurisdiction: $jurisdiction"); fi
+profile_config=$(bucket_profile_config "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
+IFS=$'\t' read -r bucket jurisdiction creates <<<"$profile_config"
+mapfile -t jurisdiction_header < <(bucket_jurisdiction_header "$jurisdiction")
 [[ -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} && ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
-  $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
   -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
 if [[ -n ${DIAGNOSTIC_OUTPUT_DIR:-} ]]; then
   [[ $DIAGNOSTIC_OUTPUT_DIR == /* && $DIAGNOSTIC_OUTPUT_DIR != "$OUTPUT_DIR" &&

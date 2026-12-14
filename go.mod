@@ -1,3 +1,3 @@
 module github.com/devantler-tech/cloudflare
 
-go 1.21.0
+go 1.26.12
