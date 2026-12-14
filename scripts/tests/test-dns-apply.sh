@@ -535,9 +535,9 @@ declares mail_mx_01 priority 10
 declares mail_spf name '"devantler.tech"'
 declares mail_spf type '"TXT"'
 declares mail_spf content '"\"v=spf1 -all\""'
-# The DMARC record set moves to the platform's external-dns (ADR 0003, decision 6):
-# OpenTofu forgets it without destroying it, and this tenant's DNSEndpoint keeps
-# declaring it with the same value.
+# The record sets that move to the platform's external-dns (ADR 0003, decision 6):
+# OpenTofu forgets each without destroying it, and this tenant's DNSEndpoint keeps
+# declaring it. The DMARC record keeps its exact value there.
 forgets() {
   awk -v from="cloudflare_dns_record.$1" '
     /^removed \{/ { inb = 1; hit = 0; keep = 0; next }
@@ -546,7 +546,11 @@ forgets() {
     inb && /^\}/ { if (hit && keep) found = 1; inb = 0 }
     END { exit !found }' "$root/dns.tf" || need "$1 is forgotten without being destroyed"
 }
-forgets mail_dmarc
+for record in ksail_docs mail_dmarc github_organization_verification \
+  github_pages_verification_personal github_pages_verification_organization \
+  visual_studio_marketplace_verification; do
+  forgets "$record"
+done
 grep -qF -- "- '\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\"'" \
   < <(grep -A4 -F -- '- dnsName: _dmarc.devantler.tech' "$root/deploy/dns-endpoint.yaml") ||
   need 'the DNSEndpoint declares the DMARC record'
