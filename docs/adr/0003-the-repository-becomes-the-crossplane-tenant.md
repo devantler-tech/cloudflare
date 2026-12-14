@@ -34,12 +34,14 @@ manages the tokens.
      manages, and deletes the CNAME once it owns it. The apex also has the mail domain's MX and
      TXT records, so the apex CNAME is a `provider-cloudflare` `DNSRecord` managed resource,
      adopted like every other object (decision 4), and its external-dns ownership record is
-     never created. Until the provider has that kind, it stays in `dns.tf`. (Added on
-     2026-12-13, from the external-dns v0.24.0 planner's conflict rule.) The apex MX and TXT
-     records are `DNSRecord` managed resources too. external-dns names a record's ownership
-     record by splitting the name at its first dot, so the apex's would be
-     `_externaldns.<type>-devantler.tech`, outside the zone, and external-dns can never own an
-     apex record. (Added on 2026-12-14, from the external-dns v0.24.0 TXT name mapper.)
+     never created. (Added on 2026-12-13, from the external-dns v0.24.0 planner's conflict
+     rule.) The apex MX and TXT records are `DNSRecord` managed resources too. external-dns
+     names a record's ownership record by splitting the name at its first dot, so the apex's
+     would be `_externaldns.<type>-devantler.tech`, outside the zone, and external-dns can
+     never own an apex record. These apex `DNSRecord`s are not external-dns handovers. They
+     stay in `dns.tf` and only observe until the change that deletes OpenTofu (decision 5),
+     which comes after every handover. (Added on 2026-12-14, from the external-dns v0.24.0 TXT
+     name mapper.)
    - the zone, its settings and its bot management, as
      [`provider-cloudflare`](https://github.com/devantler-tech/provider-cloudflare) managed
      resources;
