@@ -25,6 +25,16 @@ export GH_CONFIG_DIR="$scratch/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 
 mkdir -m 700 "$GH_CONFIG_DIR"
 branch="recovery/cloudflare-state-$GITHUB_RUN_ID"
 tag="refs/tags/cloudflare-state-$GITHUB_RUN_ID"
+publication_files=(manifest.json state.json.age configuration.json.age receipt.json)
+# Bind each fixed local payload to its exact committed path.
+publication_file() {
+  local_file="$package/$1"
+  destination="recovery/state/$1"
+  if [[ $1 == receipt.json ]]; then
+    local_file="$scratch/receipt.json"
+    destination=.github/recovery-receipts/state-bootstrap.json
+  fi
+}
 # Read a fixed recovery path at an immutable commit into the caller's private file.
 # Arguments are repository path, local destination and full commit identity.
 readback_file() {
@@ -73,12 +83,8 @@ jq -e --arg sha "$GITHUB_SHA" '.object.sha==$sha' "$scratch/head.json" >/dev/nul
 jq -n --arg source "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg mode "$BOOTSTRAP_MODE" --argjson apply "$BOOTSTRAP_APPLY_EXIT" --argjson plan "$BOOTSTRAP_PLAN_EXIT" \
   '{schemaVersion:1,kind:"cloudflare-state-bootstrap-custody",sourceCommit:$source,sourceRun:$run,mode:$mode,applyExitCode:$apply,convergenceExitCode:$plan}' >"$scratch/receipt.json"
 printf '[]\n' >"$scratch/additions.json"
-for file in manifest.json state.json.age configuration.json.age receipt.json; do
-  local_file="$package/$file" destination="recovery/state/$file"
-  if [[ $file == receipt.json ]]; then
-    local_file="$scratch/receipt.json"
-    destination=.github/recovery-receipts/state-bootstrap.json
-  fi
+for file in "${publication_files[@]}"; do
+  publication_file "$file"
   [[ -f "$local_file" && ! -L "$local_file" && $(wc -c <"$local_file") -le 262144 ]] || fail file
   base64 <"$local_file" >"$scratch/content.base64"
   jq --arg path "$destination" --rawfile contents "$scratch/content.base64" '.+[{path:$path,contents:($contents|gsub("\n";""))}]' "$scratch/additions.json" >"$scratch/next.json"
@@ -92,12 +98,8 @@ commit=$(jq -r .data.createCommitOnBranch.commit.oid "$scratch/commit-response.j
 verify_commit "$commit"
 gh api "repos/devantler-tech/cloudflare/git/ref/heads/$branch" >"$scratch/head.json" 2>"$scratch/api.err" || fail branch-read
 jq -e --arg sha "$commit" '.object.sha==$sha' "$scratch/head.json" >/dev/null 2>&1 || fail moved-branch
-for file in manifest.json state.json.age configuration.json.age receipt.json; do
-  local_file="$package/$file" destination="recovery/state/$file"
-  if [[ $file == receipt.json ]]; then
-    local_file="$scratch/receipt.json"
-    destination=.github/recovery-receipts/state-bootstrap.json
-  fi
+for file in "${publication_files[@]}"; do
+  publication_file "$file"
   readback_file "$destination" "$scratch/readback" "$commit"
   cmp -s "$local_file" "$scratch/readback" || fail readback-bytes
 done

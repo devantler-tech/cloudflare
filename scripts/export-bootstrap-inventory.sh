@@ -22,17 +22,14 @@ cleanup() {
 }
 trap cleanup EXIT
 stop() { exit 2; }
-[[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
-  ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler &&
-  ${GITHUB_RUN_ATTEMPT:-} == 1 && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ &&
-  ${CONFIRMATION:-} == EXPORT_BOOTSTRAP_INVENTORY ]] || stop
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$root/scripts/state-recovery-common.shlib"
+state_dispatch_valid && [[ ${CONFIRMATION:-} == EXPORT_BOOTSTRAP_INVENTORY ]] || stop
 stage=recipient
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
   -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop
 IFS= read -r recipient <"$RECIPIENT_FILE" || stop
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/state-recovery-common.shlib
-source "$root/scripts/state-recovery-common.shlib"
 recovery_recipient_valid "$recipient" || stop
 cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop
 stage=credential
@@ -82,14 +79,7 @@ read_cloudflare() {
 }
 stage='zone-binding'
 read_cloudflare 'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50' >"$scratch/zone.json" || stop
-account_id=$(jq -er '
-  if .success == true and (.result|type) == "array" and (.result|length) == 1 and
-    .result_info.total_count == 1 and .result_info.total_pages == 1 and
-    .result[0].name == "devantler.tech" and .result[0].status == "active" and
-    (.result[0].id|type == "string" and test("^[a-f0-9]{32}$")) and
-    (.result[0].account.id|type == "string" and test("^[a-f0-9]{32}$"))
-  then .result[0].account.id else error("binding unavailable") end
-' "$scratch/zone.json" 2>/dev/null) || stop
+account_id=$(state_zone_binding "$scratch/zone.json" | jq -er .account.id) || stop
 base="https://api.cloudflare.com/client/v4/accounts/$account_id"
 stage='token-verification'
 read_cloudflare "$base/tokens/verify" >"$scratch/verify.json" || stop

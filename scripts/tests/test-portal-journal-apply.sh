@@ -57,19 +57,9 @@ after_sha=$(state_hash "$scratch/after.json")
 
 # Stubs supply fictional provider and GitHub replies. Every command outside
 # these exact test routes is refused and no request can reach the network.
-cat >"$scratch/bin/findmnt" <<'SH'
-#!/usr/bin/env bash
-[[ $* == '-n -o FSTYPE --target /dev/shm' ]] || exit 1
-printf '%s\n' tmpfs
-SH
-cat >"$scratch/bin/mktemp" <<'SH'
-#!/usr/bin/env bash
-base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-if [[ $# == 2 && $1 == -d && $2 == /dev/shm/cloudflare-portal-journal-apply.XXXXXXXX ]]; then
-  exec /usr/bin/mktemp -d "$base/runner.XXXXXXXX"
-fi
-exec /usr/bin/mktemp "$@"
-SH
+# shellcheck source=scripts/tests/provider-cli-fixture.shlib
+source "$root/scripts/tests/provider-cli-fixture.shlib"
+fixture_portal_tmpfs "$scratch/bin" /dev/shm/cloudflare-portal-journal-apply.XXXXXXXX
 cat >"$scratch/bin/gh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -107,93 +97,78 @@ cat >"$scratch/bin/curl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-authorization=$(cat)
-header='' request_body='' signing=''
-while (($#)); do
-  case $1 in
-    --request) method=$2; shift ;;
-    --url) url=$2; shift ;;
-    --output) output=$2; shift ;;
-    --header) header=$2; shift ;;
-    --data-binary) request_body=${2#@}; shift ;;
-    --aws-sigv4) signing=$2; shift ;;
-  esac
-  shift
-done
-prefix=https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-if [[ $url == "$prefix/"* ]]; then
-  [[ $authorization == 'header = "Authorization: Bearer synthetic-cloudflare-apply-token"' ]]
-fi
-printf '%s\n' "$method ${url#"$prefix/"}" >>"$base/provider-calls"
-case "$method $url" in
+source "$base/root/scripts/tests/provider-cli-fixture.shlib"
+fixture_portal_curl_request synthetic-cloudflare-apply-token "$@"
+printf '%s\n' "${curl_args[method]} ${curl_args[url]#"$prefix/"}" >>"$base/provider-calls"
+case "${curl_args[method]} ${curl_args[url]}" in
   "GET $prefix/tokens/verify")
-    printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"$output"
+    printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"${curl_args[output]}"
     printf 200
     ;;
   "POST $prefix/r2/temp-access-credentials")
     jq -e '.permission=="object-read-write" and .prefixes==["cloudflare/"] and
-      .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "$request_body" >/dev/null
-    jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"$output"
+      .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "${curl_args[request_body]}" >/dev/null
+    jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/fixture-portal-journal")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     if cmp -s "$base/live.json" "$base/after.json"; then
-      printf '%s' '{"success":true,"errors":[],"result":{"name":"fixture-portal-journal","jurisdiction":"eu","storage_class":"Standard"}}' >"$output"
+      printf '%s' '{"success":true,"errors":[],"result":{"name":"fixture-portal-journal","jurisdiction":"eu","storage_class":"Standard"}}' >"${curl_args[output]}"
       printf 200
     else
-      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"${curl_args[output]}"
       printf 404
     fi
     ;;
   "GET $prefix/r2/buckets/fixture-portal-journal/lock")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     seconds=2592000
     if [[ $(cat "$base/scenario") == expired-lock ]]; then seconds=2591999; fi
-    jq -n --argjson seconds "$seconds" '{success:true,errors:[],result:{rules:[{id:"account-removal-retention",enabled:true,prefix:"",condition:{type:"Age",maxAgeSeconds:$seconds}}]}}' >"$output"
+    jq -n --argjson seconds "$seconds" '{success:true,errors:[],result:{rules:[{id:"account-removal-retention",enabled:true,prefix:"",condition:{type:"Age",maxAgeSeconds:$seconds}}]}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/fixture-portal-journal/lifecycle")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
-    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/platform-recovery"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery")
     # A default-jurisdiction bucket is addressed without a jurisdiction header.
-    [[ -z $header ]]
+    [[ -z ${curl_args[header]} ]]
     if cmp -s "$base/live.json" "$base/after.json"; then
-      jq -n --arg name "${url##*/}" '{success:true,errors:[],result:{name:$name,jurisdiction:"default",storage_class:"Standard"}}' >"$output"
+      jq -n --arg name "${curl_args[url]##*/}" '{success:true,errors:[],result:{name:$name,jurisdiction:"default",storage_class:"Standard"}}' >"${curl_args[output]}"
       printf 200
     else
-      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"${curl_args[output]}"
       printf 404
     fi
     ;;
   "GET $prefix/r2/buckets/platform-recovery/lock"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery/lock")
-    [[ -z $header ]]
+    [[ -z ${curl_args[header]} ]]
     if [[ $(cat "$base/scenario") == locked-recovery ]]; then
-      printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"unreviewed","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":86400}}]}}' >"$output"
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"unreviewed","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":86400}}]}}' >"${curl_args[output]}"
     else
-      printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     fi
     printf 200
     ;;
   "GET $prefix/r2/buckets/platform-recovery/lifecycle"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery/lifecycle")
-    [[ -z $header ]]
-    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    [[ -z ${curl_args[header]} ]]
+    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     printf 200
     ;;
   "GET $prefix/r2/buckets/world-at-ruin-witness-discovery/domains/managed")
-    [[ -z $header ]]
+    [[ -z ${curl_args[header]} ]]
     enabled=false
     if [[ $(cat "$base/scenario") == public-witness ]]; then enabled=true; fi
-    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-witness",enabled:$enabled}}' >"$output"
+    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-witness",enabled:$enabled}}' >"${curl_args[output]}"
     printf 200
     ;;
   'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
     expected=$(printf '%s\n' 'user = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'header = "x-amz-security-token: SYNTHETIC_SESSION_TOKEN"')
-    [[ $signing == aws:amz:auto:s3 && $authorization == "$expected" ]]
-    cp -- "$base/live.json" "$output"
+    [[ ${curl_args[signing]} == aws:amz:auto:s3 && ${curl_args[authorization]} == "$expected" ]]
+    cp -- "$base/live.json" "${curl_args[output]}"
     printf 200
     ;;
   *) exit 26 ;;

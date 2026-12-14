@@ -9,10 +9,10 @@ stop() {
   exit 2
 }
 
-[[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
-  ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler &&
-  ${GITHUB_RUN_ATTEMPT:-} == 1 && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ &&
-  ${CONFIRMATION:-} == EXPORT_ENCRYPTED_DNS ]] || stop DISPATCH_REFUSED
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$script_dir/state-recovery-common.shlib"
+state_dispatch_valid && [[ ${CONFIRMATION:-} == EXPORT_ENCRYPTED_DNS ]] || stop DISPATCH_REFUSED
 [[ -n ${CLOUDFLARE_API_TOKEN:-} ]] || stop MISSING_CREDENTIAL
 provider_token=$CLOUDFLARE_API_TOKEN
 unset CLOUDFLARE_API_TOKEN
@@ -21,9 +21,6 @@ for tool in jq curl age; do command -v "$tool" >/dev/null 2>&1 || stop TOOLS_UNA
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
   -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop OUTPUT_OR_RECIPIENT_REFUSED
 recipient=$(cat "$RECIPIENT_FILE")
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=scripts/state-recovery-common.shlib
-source "$script_dir/state-recovery-common.shlib"
 recovery_recipient_valid "$recipient" || stop RECIPIENT_REFUSED
 cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop RECIPIENT_REFUSED
 

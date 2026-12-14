@@ -23,15 +23,7 @@ jq -e '
 for scenario in ref actor repository event attempt confirmation runner; do
   (
     cloudflare_dispatch_fixture VERIFY_STATE_BACKEND
-    case "$scenario" in
-      ref) GITHUB_REF=refs/heads/unreviewed ;;
-      actor) GITHUB_ACTOR=unapproved ;;
-      repository) GITHUB_REPOSITORY=other/cloudflare ;;
-      event) GITHUB_EVENT_NAME=pull_request ;;
-      attempt) GITHUB_RUN_ATTEMPT=2 ;;
-      confirmation) CONFIRMATION=UNCONFIRMED ;;
-      runner) RUNNER_ENVIRONMENT=self-hosted ;;
-    esac
+    cloudflare_dispatch_refusal "$scenario"
     rc=0
     bash "$root/scripts/verify-state-backend.sh" "$root" >"$scratch/refusal" 2>&1 || rc=$?
     [[ $rc == 2 ]]

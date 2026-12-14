@@ -12,17 +12,7 @@ for scenario in ref actor repository event attempt confirmation runner workflow 
     cloudflare_dispatch_fixture MIGRATE_STATE_BACKEND
     export GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/state-backend-migrate.yaml@refs/heads/main
     export MIGRATION_PHASE=migrate
-    case "$scenario" in
-      ref) GITHUB_REF=refs/heads/unreviewed ;;
-      actor) GITHUB_ACTOR=unapproved ;;
-      repository) GITHUB_REPOSITORY=other/cloudflare ;;
-      event) GITHUB_EVENT_NAME=pull_request ;;
-      attempt) GITHUB_RUN_ATTEMPT=2 ;;
-      confirmation) CONFIRMATION=UNCONFIRMED ;;
-      runner) RUNNER_ENVIRONMENT=self-hosted ;;
-      workflow) GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/other.yaml@refs/heads/main ;;
-      phase) MIGRATION_PHASE=apply ;;
-    esac
+    cloudflare_dispatch_refusal "$scenario"
     rc=0
     bash "$root/scripts/migrate-state-backend.sh" "$root" >"$scratch/refusal" 2>&1 || rc=$?
     [[ $rc == 2 ]]

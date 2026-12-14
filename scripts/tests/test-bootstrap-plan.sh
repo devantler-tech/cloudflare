@@ -24,47 +24,31 @@ HASH
 cat >"$scratch/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ -z ${CLOUDFLARE_API_TOKEN:-} ]]
-url='' output=''
-while [[ $# -gt 0 ]]; do
-  case $1 in
-    --disable|--silent) shift ;;
-    --config) [[ $2 == - ]]; shift 2 ;;
-    --request) [[ $2 == GET ]]; shift 2 ;;
-    --proto) [[ $2 == '=https' ]]; shift 2 ;;
-    --noproxy) [[ $2 == '*' ]]; shift 2 ;;
-    --max-redirs) [[ $2 == 0 ]]; shift 2 ;;
-    --connect-timeout|--max-time|--max-filesize) shift 2 ;;
-    --output) output=$2; shift 2 ;;
-    --write-out) [[ $2 == '%{http_code}' ]]; shift 2 ;;
-    --url) url=$2; shift 2 ;;
-    *) exit 81 ;;
-  esac
-done
-IFS= read -r header
-[[ $header == 'header = "Authorization: Bearer AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' ]]
-printf '%s\n' "$url" >> "$FIXTURE_DIR/calls"
-case $url in
+source "$(dirname -- "$0")/provider-cli-fixture.shlib"
+fixture_cloudflare_get plan "$@"
+printf '%s\n' "${curl_args[url]}" >> "$FIXTURE_DIR/calls"
+case ${curl_args[url]} in
   'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50')
-    jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:[{id:"11111111111111111111111111111111",name:(if $scenario=="wrong-zone" then "other.invalid" else "devantler.tech" end),status:"active",account:{id:"22222222222222222222222222222222"}}],result_info:{total_count:1,total_pages:1}}' > "$output"
+    jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:[{id:"11111111111111111111111111111111",name:(if $scenario=="wrong-zone" then "other.invalid" else "devantler.tech" end),status:"active",account:{id:"22222222222222222222222222222222"}}],result_info:{total_count:1,total_pages:1}}' > "${curl_args[output]}"
     if [[ $FIXTURE_CASE == duplicate-json ]]; then
-      printf '%s\n' '{"success":false,"success":true,"result":[],"result_info":{}}' > "$output"
+      printf '%s\n' '{"success":false,"success":true,"result":[],"result_info":{}}' > "${curl_args[output]}"
     fi
     printf '200' ;;
   'https://api.cloudflare.com/client/v4/accounts/22222222222222222222222222222222/r2/buckets/cloudflare-bootstrap-state')
     if [[ $FIXTURE_CASE == bucket-present ]]; then
-      printf '%s\n' '{"success":true,"result":{"name":"cloudflare-bootstrap-state"}}' > "$output"
+      printf '%s\n' '{"success":true,"result":{"name":"cloudflare-bootstrap-state"}}' > "${curl_args[output]}"
       printf '200'
     elif [[ $FIXTURE_CASE == bucket-denied ]]; then
-      printf '%s\n' '{"success":false,"errors":[{"code":10003,"message":"PRIVATE_FIXTURE_ERROR"}]}' > "$output"
+      printf '%s\n' '{"success":false,"errors":[{"code":10003,"message":"PRIVATE_FIXTURE_ERROR"}]}' > "${curl_args[output]}"
       printf '403'
     else
-      printf '%s\n' '{"success":false,"errors":[{"code":10006,"message":"PRIVATE_FIXTURE_ERROR"}],"result":null}' > "$output"
+      printf '%s\n' '{"success":false,"errors":[{"code":10006,"message":"PRIVATE_FIXTURE_ERROR"}],"result":null}' > "${curl_args[output]}"
       printf '404'
     fi ;;
   *) exit 82 ;;
 esac
 CURL
+ln -s "$repo_root/scripts/tests/provider-cli-fixture.shlib" "$scratch/bin/provider-cli-fixture.shlib"
 cat >"$scratch/bin/tofu" <<'TOFU'
 #!/usr/bin/env bash
 set -euo pipefail

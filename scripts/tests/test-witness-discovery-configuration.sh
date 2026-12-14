@@ -43,17 +43,14 @@ printf '{"success":true,"result":{"domain":"%s","enabled":false,"enabled":true}}
 if witness_trial_managed_issuer public "$scratch/domain.json"; then exit 1; fi
 
 account=11111111111111111111111111111111
-jq -n --arg account "$account" --arg domain "$domain" '
+jq -n -L "$root/scripts/tests/fixtures" --arg account "$account" --arg domain "$domain" '
+  include "witness-managed-domain";
   {version:4,terraform_version:"1.12.6",serial:12,lineage:"11111111-2222-3333-4444-555555555555",outputs:{},
     check_results:[{object_kind:"var",config_addr:"var.r2_buckets",status:"pass"},
       {object_kind:"resource",config_addr:"cloudflare_r2_managed_domain.witness_discovery",status:"pass"}],
     resources:[
       {mode:"managed",type:"cloudflare_zone",name:"primary",instances:[{attributes:{name:"example.invalid"}}]},
-      {mode:"managed",type:"cloudflare_r2_managed_domain",name:"witness_discovery",
-       provider:"provider[\"registry.opentofu.org/cloudflare/cloudflare\"]",
-       instances:[{index_key:"world-at-ruin-witness-discovery",schema_version:0,attributes:{
-         account_id:$account,bucket_name:"world-at-ruin-witness-discovery",enabled:false,
-         jurisdiction:"default",id:"fixture",bucket_id:"fixture",domain:$domain}}]}]}' >"$scratch/before.json"
+      witness_managed_domain($account; $domain)]}' >"$scratch/before.json"
 jq '.serial+=1 | .check_results |= reverse | .resources[1].instances[0].attributes.enabled=true' \
   "$scratch/before.json" >"$scratch/exposed.json"
 jq '.serial+=1 | .resources[1].instances[0].attributes.enabled=false' \

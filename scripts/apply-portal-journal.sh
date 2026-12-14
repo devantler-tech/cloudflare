@@ -16,13 +16,12 @@ finish() {
 }
 trap finish EXIT
 trap 'exit 2' INT TERM
-[[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
-  ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
-  ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_ACTOR:-} == devantler && ${GITHUB_RUN_ATTEMPT:-} == 1 &&
-  ${RUNNER_ENVIRONMENT:-} == github-hosted && ${CONFIRMATION:-} == APPLY_PORTAL_JOURNAL &&
-  ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/portal-journal-apply.yaml@refs/heads/main &&
-  ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ &&
-  (${JOURNAL_PHASE:-} == apply || ${JOURNAL_PHASE:-} == recover) ]] || stop
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(dirname -- "${BASH_SOURCE[0]}")/state-recovery-common.shlib"
+state_hosted_workflow portal-journal-apply.yaml &&
+  [[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
+    ${CONFIRMATION:-} == APPLY_PORTAL_JOURNAL && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ &&
+    (${JOURNAL_PHASE:-} == apply || ${JOURNAL_PHASE:-} == recover) ]] || stop
 root=$1
 # shellcheck source=scripts/portal-journal-apply-common.shlib
 source "$root/scripts/portal-journal-apply-common.shlib"

@@ -9,19 +9,17 @@ stop() {
   printf 'CLOUDFLARE_BOOTSTRAP_PLAN=UNVERIFIED stage=%s\n' "$1" >&2
   exit 2
 }
-[[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
-  ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler &&
-  ${GITHUB_RUN_ATTEMPT:-} == 1 && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ &&
-  ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{0,15}$ && ${CONFIRMATION:-} == PLAN_STATE_BOOTSTRAP ]] || stop dispatch
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$script_dir/state-recovery-common.shlib"
+state_dispatch_valid &&
+  [[ ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{0,15}$ && ${CONFIRMATION:-} == PLAN_STATE_BOOTSTRAP ]] || stop dispatch
 [[ $# == 1 && -d $1 && ! -L $1 ]] || stop root
 root=$1
 [[ -n ${CLOUDFLARE_API_TOKEN:-} ]] || stop credential
 provider_token=$CLOUDFLARE_API_TOKEN
 unset CLOUDFLARE_API_TOKEN
 [[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop credential
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=scripts/state-recovery-common.shlib
-source "$script_dir/state-recovery-common.shlib"
 state_clear_provider_environment
 for tool in jq curl age tofu shasum tar; do command -v "$tool" >/dev/null 2>&1 || stop tools; done
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop destination
@@ -75,15 +73,10 @@ read_cloudflare() {
 }
 status=$(read_cloudflare 'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50' "$scratch/zone.json") || stop zone-read
 if [[ $status != 200 ]] || ! state_unique_json "$scratch/zone.json"; then stop zone-response; fi
-zone_id=$(jq -er '
-  if .success==true and (.result|type=="array" and length==1) and
-    .result_info.total_count==1 and .result_info.total_pages==1 and
-    .result[0].name=="devantler.tech" and .result[0].status=="active" and
-    (.result[0].id|type=="string" and test("^[a-f0-9]{32}$")) and
-    (.result[0].account.id|type=="string" and test("^[a-f0-9]{32}$"))
-  then .result[0].id else error("binding") end
-' "$scratch/zone.json" 2>/dev/null) || stop zone-binding
-account_id=$(jq -er .result[0].account.id "$scratch/zone.json")
+zone=$(state_zone_binding "$scratch/zone.json") || stop zone-binding
+zone_id=$(jq -er .id <<<"$zone")
+account_id=$(jq -er .account.id <<<"$zone")
+unset zone
 # The first proposal creates one new default-jurisdiction state bucket. It may
 # not silently adopt an existing bucket or interpret an authorization failure
 # as absence. Cloudflare documents NoSuchBucket as HTTP 404 / code 10006.

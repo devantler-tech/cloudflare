@@ -1,5 +1,30 @@
 # shellcheck shell=bash
 
+# Require a first-run manual dispatch against the protected repository.
+state_dispatch_valid() {
+  [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
+    ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler &&
+    ${GITHUB_RUN_ATTEMPT:-} == 1 && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ ]]
+}
+
+state_hosted_workflow() {
+  state_dispatch_valid &&
+    [[ ${RUNNER_ENVIRONMENT:-} == github-hosted &&
+      ${GITHUB_WORKFLOW_REF:-} == "devantler-tech/cloudflare/.github/workflows/$1@refs/heads/main" ]]
+}
+
+# Return the complete bound zone so callers reuse the same account/zone checks.
+state_zone_binding() {
+  jq -ce '
+    if .success==true and (.result|type=="array" and length==1) and
+      .result_info.total_count==1 and .result_info.total_pages==1 and
+      .result[0].name=="devantler.tech" and .result[0].status=="active" and
+      (.result[0].id|type=="string" and test("^[a-f0-9]{32}$")) and
+      (.result[0].account.id|type=="string" and test("^[a-f0-9]{32}$"))
+    then .result[0] else error("binding unavailable") end
+  ' "$1" 2>/dev/null
+}
+
 # Override neither the reviewed provider invocation nor its endpoints.
 state_clear_provider_environment() {
   local variable

@@ -18,15 +18,12 @@ jq -n --arg account "$account" '
     r2_buckets:{"cloudflare-bootstrap-state":{jurisdiction:"default"},
       "world-at-ruin-witness-discovery":{jurisdiction:"default",storage_class:"Standard"}}}
 ' >"$fixture/configuration.json"
-jq -n --arg account "$account" --arg domain "${issuer#https://}" '
+jq -n -L "$root/scripts/tests/fixtures" --arg account "$account" --arg domain "${issuer#https://}" '
+  include "witness-managed-domain";
   {version:4,terraform_version:"1.12.6",serial:12,lineage:"11111111-2222-3333-4444-555555555555",outputs:{},
     resources:[
       {mode:"managed",type:"cloudflare_zone",name:"primary",instances:[{attributes:{name:"example.invalid",account:{id:$account}}}]},
-      {mode:"managed",type:"cloudflare_r2_managed_domain",name:"witness_discovery",
-       provider:"provider[\"registry.opentofu.org/cloudflare/cloudflare\"]",
-       instances:[{index_key:"world-at-ruin-witness-discovery",schema_version:0,attributes:{
-         account_id:$account,bucket_name:"world-at-ruin-witness-discovery",enabled:false,
-         jurisdiction:"default",id:"fixture",bucket_id:"fixture",domain:$domain}}]}]}
+      witness_managed_domain($account; $domain)]}
 ' >"$fixture/baseline.json"
 cp "$fixture/baseline.json" "$fixture/live.json"
 printf 'false\n' >"$fixture/visible"

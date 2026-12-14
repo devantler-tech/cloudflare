@@ -11,12 +11,11 @@ stop() {
   printf 'R2_JOURNAL_NATIVE=UNVERIFIED stage=%s\n' "$stage" >&2
   exit 2
 }
-[[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
-  ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler &&
-  ${GITHUB_RUN_ATTEMPT:-} == 1 && ${RUNNER_ENVIRONMENT:-} == github-hosted &&
-  ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/alert-journal-native.yaml@refs/heads/main &&
-  ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{6,15}$ &&
-  ${CONFIRMATION:-} == PROVE_ALERT_JOURNAL ]] || stop dispatch
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(dirname -- "${BASH_SOURCE[0]}")/state-recovery-common.shlib"
+state_hosted_workflow alert-journal-native.yaml &&
+  [[ ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{6,15}$ &&
+    ${CONFIRMATION:-} == PROVE_ALERT_JOURNAL ]] || stop dispatch
 provider_token=${CLOUDFLARE_API_TOKEN:-}
 unset CLOUDFLARE_API_TOKEN
 [[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop credential
