@@ -5,7 +5,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 # 1. Every unreviewed dispatch stops before credentials, state or provider access.
-for scenario in ref actor repository event attempt runner workflow confirmation plan-recover mode; do
+for scenario in ref actor repository event attempt runner workflow confirmation plan-recover mode scope; do
   (
     export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main
     export GITHUB_ACTOR=devantler GITHUB_REPOSITORY=devantler-tech/cloudflare
@@ -24,9 +24,10 @@ for scenario in ref actor repository event attempt runner workflow confirmation 
       confirmation) DNS_MODE=plan ;;
       plan-recover) DNS_MODE=plan CONFIRMATION=PLAN_DNS DNS_PHASE=recover ;;
       mode) DNS_MODE=destroy ;;
+      scope) export DNS_SCOPE=unknown ;;
     esac
     rc=0
-    bash "$root/scripts/apply-dns.sh" "$root" > "$scratch/refusal" 2>&1 || rc=$?
+    bash "$root/scripts/apply-dns.sh" "$root" >"$scratch/refusal" 2>&1 || rc=$?
     [[ $rc == 2 ]]
     grep -qx 'CLOUDFLARE_DNS_CHANGE=UNVERIFIED stage=dispatch' "$scratch/refusal"
   )
@@ -49,8 +50,9 @@ jq -n --arg zone "$zone" '{zone:{id:$zone}, records:[
   {id:"0000000000000000000000000000000a",name:"sig1._domainkey.devantler.tech",type:"CNAME",content:"dkim.example.test"},
   {id:"0000000000000000000000000000000b",name:"sig2._domainkey.devantler.tech",type:"CNAME",content:"dkim2.example.test"},
   {id:"0000000000000000000000000000000c",name:"www.devantler.tech",type:"A",content:"192.0.2.10"},
-  {id:"0000000000000000000000000000000d",name:"www.devantler.tech",type:"AAAA",content:"2001:db8::10"}
-]}' > "$scratch/snapshot.json"
+  {id:"0000000000000000000000000000000d",name:"www.devantler.tech",type:"AAAA",content:"2001:db8::10"},
+  {id:"0000000000000000000000000000000e",name:"_dmarc.devantler.tech",type:"TXT",content:"\"v=DMARC1; p=none\""}
+]}' >"$scratch/snapshot.json"
 create() { jq -n --arg address "$1" --arg name "$2" --arg type "$3" --arg content "$4" \
   '{address:$address,mode:"managed",type:"cloudflare_dns_record",change:{actions:["create"],after:{name:$name,type:$type,content:$content}}}'; }
 # A plan from the real backend always has the zone in its prior state.
@@ -61,9 +63,11 @@ resolve() { state '[]' | jq --slurpfile snapshot "$scratch/snapshot.json" -f "$r
 if create cloudflare_dns_record.mail_mx_01 devantler.tech MX mx01.mail.icloud.com |
   jq -s '{prior_state:{values:{root_module:{resources:[{type:"cloudflare_dns_record",values:{id:"00000000000000000000000000000002"}}]}}},resource_changes:.}' |
   jq --slurpfile snapshot "$scratch/snapshot.json" -f "$root/scripts/dns-imports.jq" >/dev/null 2>&1; then exit 1; fi
-result=$( { create cloudflare_dns_record.mail_mx_01 devantler.tech MX mx01.mail.icloud.com
+result=$({
+  create cloudflare_dns_record.mail_mx_01 devantler.tech MX mx01.mail.icloud.com
   create cloudflare_dns_record.mail_spf devantler.tech TXT '"v=spf1 include:icloud.com ~all"'
-  create cloudflare_dns_record.marker _externaldns.cname-www.devantler.tech TXT '"heritage=external-dns"'; } | resolve)
+  create cloudflare_dns_record.marker _externaldns.cname-www.devantler.tech TXT '"heritage=external-dns"'
+} | resolve)
 jq -e --arg zone "$zone" '.refused==[] and .imports==[
   {address:"cloudflare_dns_record.mail_mx_01",id:($zone+"/00000000000000000000000000000001")},
   {address:"cloudflare_dns_record.mail_spf",id:($zone+"/00000000000000000000000000000002")}]' <<<"$result" >/dev/null
@@ -74,8 +78,10 @@ for refusal in content-differs:devantler.tech:TXT:'"v=spf1 -all"' ambiguous:dup.
   result=$(create cloudflare_dns_record.case "$name" "$type" "$content" | resolve)
   jq -e --arg reason "$reason" '.imports==[] and .refused==[{address:"cloudflare_dns_record.case",refused:$reason}]' <<<"$result" >/dev/null
 done
-result=$( { create cloudflare_dns_record.one devantler.tech MX mx01.mail.icloud.com
-  create cloudflare_dns_record.two devantler.tech MX mx01.mail.icloud.com; } | resolve)
+result=$({
+  create cloudflare_dns_record.one devantler.tech MX mx01.mail.icloud.com
+  create cloudflare_dns_record.two devantler.tech MX mx01.mail.icloud.com
+} | resolve)
 jq -e '.refused==[{address:"*",refused:"duplicate-target"}]' <<<"$result" >/dev/null
 # A record already managed here is never adopted a second time, and managed
 # siblings do not block a genuinely new record at the same name and type.
@@ -93,15 +99,15 @@ printf '%s\n' 'PASS: declared records import only from one exact unowned live re
 # deleted while the retirement list is empty (3c covers listed retirements),
 # and an ownership record may only claim a record this plan stops managing.
 import_id="$zone/00000000000000000000000000000001"
-printf '[{"address":"cloudflare_dns_record.mail_mx_01","id":"%s"}]\n' "$import_id" > "$scratch/imports.json"
+printf '[{"address":"cloudflare_dns_record.mail_mx_01","id":"%s"}]\n' "$import_id" >"$scratch/imports.json"
 record='{"name":"devantler.tech","type":"MX","content":"mx01.mail.icloud.com","ttl":3600}'
 dkim='{"name":"sig1._domainkey.devantler.tech","type":"CNAME","content":"dkim.example.test"}'
 www='{"id":"00000000000000000000000000000009","name":"www.devantler.tech","type":"CNAME","content":"pages.example.test"}'
 change() { jq -n --arg address "$1" --arg type "$2" --argjson actions "$3" --argjson before "$4" --argjson after "$5" --argjson importing "$6" \
   '{address:$address,mode:"managed",type:$type,change:({actions:$actions,before:$before,after:$after,after_unknown:{}} + (if $importing then {importing:$importing} else {} end))}'; }
 plan() { jq -s '{resource_changes:.}'; }
-printf '%s\n' '{"externalDnsHandover":[]}' > "$scratch/handover.json"
-printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
+printf '%s\n' '{"externalDnsHandover":[]}' >"$scratch/handover.json"
+printf '%s\n' '{"retire":[]}' >"$scratch/retirements.json"
 check() { jq -e --slurpfile imports "$scratch/imports.json" --slurpfile snapshot "$scratch/snapshot.json" --slurpfile handover "$scratch/handover.json" \
   --slurpfile retirements "$scratch/retirements.json" -f "$root/scripts/check-dns-plan.jq" >/dev/null; }
 noop_import=$(change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["no-op"]' "$record" "$record" "{\"id\":\"$import_id\"}")
@@ -109,69 +115,170 @@ zone_noop=$(change cloudflare_zone.primary cloudflare_zone '["no-op"]' '{}' '{}'
 dkim_kept=$(change cloudflare_dns_record.mail_dkim_sig1 cloudflare_dns_record '["no-op"]' "$dkim" "$dkim" null)
 marker() { change cloudflare_dns_record.marker cloudflare_dns_record '["create"]' null "{\"name\":\"$1\",\"type\":\"TXT\",\"content\":\"x\"}" null; }
 # The www handover: the marker claims www, which the same plan forgets.
-{ printf '%s\n' "$noop_import" "$zone_noop" "$dkim_kept"
+{
+  printf '%s\n' "$noop_import" "$zone_noop" "$dkim_kept"
   marker _externaldns.cname-www.devantler.tech
   change cloudflare_dns_record.apex cloudflare_dns_record '["update"]' '{"name":"devantler.tech","type":"CNAME","content":"a"}' '{"name":"devantler.tech","type":"CNAME","content":"b"}' null
   change cloudflare_dns_record.www cloudflare_dns_record '["forget"]' "$www" null null
 } | plan | check
-reject() { if plan | check; then printf 'FAIL: %s was admitted\n' "$1" >&2; exit 1; fi; }
+reject() { if plan | check; then
+  printf 'FAIL: %s was admitted\n' "$1" >&2
+  exit 1
+fi; }
 change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["no-op"]' "$record" '{"name":"devantler.tech","type":"MX","content":"mx01.mail.icloud.com","ttl":300}' "{\"id\":\"$import_id\"}" | reject changing-import
 change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$record" "{\"id\":\"$import_id\"}" | reject updating-import
 change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["no-op"]' "$record" "$record" '{"id":"other/id"}' | reject wrong-import-target
 printf '%s\n' "$zone_noop" | reject missing-import
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.mail_spf cloudflare_dns_record '["delete"]' "$record" null null; } | reject delete
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.mail_spf cloudflare_dns_record '["delete","create"]' "$record" "$record" null; } | reject replace
-{ printf '%s\n' "$noop_import"; change cloudflare_zone.primary cloudflare_zone '["update"]' '{"a":1}' '{"a":2}' null; } | reject zone-update
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.mail_spf cloudflare_dns_record '["delete"]' "$record" null null
+} | reject delete
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.mail_spf cloudflare_dns_record '["delete","create"]' "$record" "$record" null
+} | reject replace
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_zone.primary cloudflare_zone '["update"]' '{"a":1}' '{"a":2}' null
+} | reject zone-update
 for name in _externaldns.devantler.tech _externaldns _EXTERNALDNS.devantler.tech. _externaldns.Devantler.Tech; do
-  { printf '%s\n' "$noop_import"; marker "$name"; } | reject "typeless-apex-registry $name"
+  {
+    printf '%s\n' "$noop_import"
+    marker "$name"
+  } | reject "typeless-apex-registry $name"
 done
 # Markers that would hand a record still managed here, such as mail, to external-dns.
 for name in _externaldns.cname-sig1._domainkey.devantler.tech _externaldns.CNAME-sig1._domainkey.devantler.tech. _externaldns.sig1._domainkey.devantler.tech; do
-  { printf '%s\n' "$noop_import" "$dkim_kept"; marker "$name"; } | reject "mail-claiming marker $name"
+  {
+    printf '%s\n' "$noop_import" "$dkim_kept"
+    marker "$name"
+  } | reject "mail-claiming marker $name"
 done
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.www cloudflare_dns_record '["no-op"]' "$www" "$www" null
-  marker _externaldns.cname-www.devantler.tech; } | reject "marker for a record still managed here"
-{ printf '%s\n' "$noop_import"; marker _externaldns.cname-www.devantler.tech
-  change cloudflare_dns_record.www cloudflare_dns_record '["forget"]' '{"name":"www.devantler.tech","type":"CNAME"}' null null; } | reject "forget without the record id"
-{ printf '%s\n' "$noop_import"; marker _externaldns.cname-www.devantler.tech
-  change cloudflare_dns_record.www cloudflare_dns_record '["forget"]' '{"id":"0000000000000000000000000000000b","name":"www.devantler.tech","type":"CNAME"}' null null; } | reject "forget of a different record"
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.www cloudflare_dns_record '["no-op"]' "$www" "$www" null
+  marker _externaldns.cname-www.devantler.tech
+} | reject "marker for a record still managed here"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.cname-www.devantler.tech
+  change cloudflare_dns_record.www cloudflare_dns_record '["forget"]' '{"name":"www.devantler.tech","type":"CNAME"}' null null
+} | reject "forget without the record id"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.cname-www.devantler.tech
+  change cloudflare_dns_record.www cloudflare_dns_record '["forget"]' '{"id":"0000000000000000000000000000000b","name":"www.devantler.tech","type":"CNAME"}' null null
+} | reject "forget of a different record"
 # A marker must claim a live record, and only records this plan forgets.
-{ printf '%s\n' "$noop_import"; marker _externaldns.cname-nothing.devantler.tech; } | reject "marker that claims nothing"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.cname-nothing.devantler.tech
+} | reject "marker that claims nothing"
 for name in _externaldns.cname-sig2._domainkey.devantler.tech _externaldns.sig2._domainkey.devantler.tech; do
-  { printf '%s\n' "$noop_import"; marker "$name"; } | reject "marker for an unmanaged live record $name"
+  {
+    printf '%s\n' "$noop_import"
+    marker "$name"
+  } | reject "marker for an unmanaged live record $name"
 done
 # The reviewed handover list admits a claim on an unmanaged live record it names, and nothing else.
-{ printf '%s\n' "$noop_import"; marker _externaldns.a-www.devantler.tech; } | reject "unlisted handover of www A"
-printf '%s\n' '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"}]}' > "$scratch/handover.json"
-{ printf '%s\n' "$noop_import"; marker _externaldns.a-www.devantler.tech; } | plan | check
-{ printf '%s\n' "$noop_import"; marker _externaldns.cname-sig2._domainkey.devantler.tech; } | reject "handover of an unlisted record"
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.www_a cloudflare_dns_record '["no-op"]' '{"name":"www.devantler.tech","type":"A","content":"192.0.2.10"}' '{"name":"www.devantler.tech","type":"A","content":"192.0.2.10"}' null
-  marker _externaldns.a-www.devantler.tech; } | reject "listed record that is still declared here"
-{ printf '%s\n' "$noop_import"; marker _externaldns.cname-www.devantler.tech; } | reject "listed name, unlisted type"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.a-www.devantler.tech
+} | reject "unlisted handover of www A"
+printf '%s\n' '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"}]}' >"$scratch/handover.json"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.a-www.devantler.tech
+} | plan | check
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.cname-sig2._domainkey.devantler.tech
+} | reject "handover of an unlisted record"
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.www_a cloudflare_dns_record '["no-op"]' '{"name":"www.devantler.tech","type":"A","content":"192.0.2.10"}' '{"name":"www.devantler.tech","type":"A","content":"192.0.2.10"}' null
+  marker _externaldns.a-www.devantler.tech
+} | reject "listed record that is still declared here"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.cname-www.devantler.tech
+} | reject "listed name, unlisted type"
 # A listed record may only be claimed by its own typed marker, never a wider typeless one.
-printf '%s\n' '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"AAAA","name":"www.devantler.tech"},{"type":"CNAME","name":"www.devantler.tech"}]}' > "$scratch/handover.json"
-{ printf '%s\n' "$noop_import"; marker _externaldns.www.devantler.tech; } | reject "typeless marker for listed records"
+printf '%s\n' '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"AAAA","name":"www.devantler.tech"},{"type":"CNAME","name":"www.devantler.tech"}]}' >"$scratch/handover.json"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.www.devantler.tech
+} | reject "typeless marker for listed records"
+# TXT and underscore-named record sets hand over the same way, each claimed
+# only by its own typed marker.
+printf '%s\n' '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"CNAME","name":"sig2._domainkey.devantler.tech"}]}' >"$scratch/handover.json"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.cname-sig2._domainkey.devantler.tech
+} | plan | check
+printf '%s\n' '{"externalDnsHandover":[{"type":"TXT","name":"_dmarc.devantler.tech"}]}' >"$scratch/handover.json"
+{
+  printf '%s\n' "$noop_import"
+  marker _externaldns.txt-_dmarc.devantler.tech
+} | plan | check
+for name in _externaldns._dmarc.devantler.tech _externaldns.cname-_dmarc.devantler.tech _externaldns.txt-devantler.tech; do
+  {
+    printf '%s\n' "$noop_import"
+    marker "$name"
+  } | reject "marker beyond the listed _dmarc TXT set $name"
+done
+# Every invalid list is refused whole, even beside a valid entry. The list never
+# names an ownership record, a certificate challenge, which stays with its
+# issuer, or the apex, whose ownership record external-dns would name outside
+# the zone (_externaldns.txt-devantler.tech). MX records are not handed over.
 twenty_one=$(jq -cn '{externalDnsHandover:([{type:"A",name:"www.devantler.tech"}] + [range(20)|{type:"A",name:"h\(.).devantler.tech"}])}')
-for list in '{"externalDnsHandover":[{"type":"a","name":"www.devantler.tech"}]}' '{"externalDnsHandover":[{"type":"TXT","name":"devantler.tech"}]}' \
+for list in '{"externalDnsHandover":[{"type":"a","name":"www.devantler.tech"}]}' \
   '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech","extra":1}]}' '{"other":[]}' \
   '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"}],"extra":1}' "$twenty_one" \
-  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"CNAME","name":"sig2._domainkey.devantler.tech"}]}'; do
-  printf '%s\n' "$list" > "$scratch/handover.json"
-  { printf '%s\n' "$noop_import"; marker _externaldns.a-www.devantler.tech; } | reject "invalid handover list $list"
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"SRV","name":"_sip._tcp.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"A","name":"*.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"_externaldns.a-portal.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"_ACME-challenge.devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"devantler.tech"}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"TXT","name":"Devantler.Tech."}]}' \
+  '{"externalDnsHandover":[{"type":"A","name":"www.devantler.tech"},{"type":"MX","name":"mail.devantler.tech"}]}'; do
+  printf '%s\n' "$list" >"$scratch/handover.json"
+  {
+    printf '%s\n' "$noop_import"
+    marker _externaldns.a-www.devantler.tech
+  } | reject "invalid handover list $list"
 done
 # The repository's own list is valid, so a typo in it cannot stop every DNS run.
 cp "$root/.github/dns-handover.json" "$scratch/handover.json"
 printf '%s\n' "$noop_import" | plan | check
-printf '%s\n' '{"externalDnsHandover":[]}' > "$scratch/handover.json"
+printf '%s\n' '{"externalDnsHandover":[]}' >"$scratch/handover.json"
 # A record external-dns owns is never written here, and every write has a known
 # name (OpenTofu writes an unknown value as null).
 portal='{"name":"portal.devantler.tech","type":"A","content":"192.0.2.2"}'
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.portal cloudflare_dns_record '["update"]' '{"name":"portal.devantler.tech","type":"A","content":"192.0.2.1"}' "$portal" null; } | reject owned-update
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.portal cloudflare_dns_record '["update"]' "$portal" '{"name":"archive.devantler.tech","type":"A","content":"192.0.2.2"}' null; } | reject rename-away-from-owned
-{ printf '%s\n' "$noop_import" "$dkim_kept"; change cloudflare_dns_record.marker cloudflare_dns_record '["create"]' null '{"name":"_externaldns.cname-sig1._domainkey.devantler.tech","type":"txt","content":"x"}' null; } | reject lower-case-marker-type
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.nameless cloudflare_dns_record '["create"]' null '{"type":"TXT","content":"x"}' null; } | reject missing-name
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.spaced cloudflare_dns_record '["create"]' null '{"name":" _externaldns.devantler.tech","type":"TXT","content":"x"}' null; } | reject non-hostname-name
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.newline cloudflare_dns_record '["create"]' null '{"name":"portal.devantler.tech\n","type":"A","content":"192.0.2.3"}' null; } | reject trailing-newline-name
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.portal cloudflare_dns_record '["update"]' '{"name":"portal.devantler.tech","type":"A","content":"192.0.2.1"}' "$portal" null
+} | reject owned-update
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.portal cloudflare_dns_record '["update"]' "$portal" '{"name":"archive.devantler.tech","type":"A","content":"192.0.2.2"}' null
+} | reject rename-away-from-owned
+{
+  printf '%s\n' "$noop_import" "$dkim_kept"
+  change cloudflare_dns_record.marker cloudflare_dns_record '["create"]' null '{"name":"_externaldns.cname-sig1._domainkey.devantler.tech","type":"txt","content":"x"}' null
+} | reject lower-case-marker-type
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.nameless cloudflare_dns_record '["create"]' null '{"type":"TXT","content":"x"}' null
+} | reject missing-name
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.spaced cloudflare_dns_record '["create"]' null '{"name":" _externaldns.devantler.tech","type":"TXT","content":"x"}' null
+} | reject non-hostname-name
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.newline cloudflare_dns_record '["create"]' null '{"name":"portal.devantler.tech\n","type":"A","content":"192.0.2.3"}' null
+} | reject trailing-newline-name
 printf '%s\n' "$noop_import" | jq -s '{errored:true,resource_changes:.}' | if check; then exit 1; fi
 printf '%s\n' "$noop_import" | jq -s '{deferred_changes:[{}],resource_changes:.}' | if check; then exit 1; fi
 printf '%s\n' 'PASS: DNS plans admit unchanged imports, creates, updates and forgets only'
@@ -179,28 +286,38 @@ printf '%s\n' 'PASS: DNS plans admit unchanged imports, creates, updates and for
 # 3b. The zone's single-instance settings are always imported, may then be updated,
 # and are never created, forgotten or widened to other zone settings.
 setting() { jq -n --arg address "$1" --arg type "$2" --arg setting "$3" '{address:$address,mode:"managed",type:$type,change:{actions:["create"],after:({zone_id:null} + (if $setting=="" then {} else {setting_id:$setting,value:"off"} end))}}'; }
-result=$( { setting cloudflare_bot_management.primary cloudflare_bot_management ""
+result=$({
+  setting cloudflare_bot_management.primary cloudflare_bot_management ""
   setting cloudflare_zone_setting.email_obfuscation cloudflare_zone_setting email_obfuscation
   setting cloudflare_zone_setting.nel cloudflare_zone_setting nel
-  setting cloudflare_zone_setting.rocket_loader cloudflare_zone_setting rocket_loader; } | resolve)
+  setting cloudflare_zone_setting.rocket_loader cloudflare_zone_setting rocket_loader
+} | resolve)
 jq -e --arg zone "$zone" '.refused==[] and .imports==[
   {address:"cloudflare_bot_management.primary",id:$zone},
   {address:"cloudflare_zone_setting.email_obfuscation",id:($zone+"/email_obfuscation")},
   {address:"cloudflare_zone_setting.nel",id:($zone+"/nel")}]' <<<"$result" >/dev/null
-printf '%s\n' "[{\"address\":\"cloudflare_bot_management.primary\",\"id\":\"$zone\"},{\"address\":\"cloudflare_zone_setting.email_obfuscation\",\"id\":\"$zone/email_obfuscation\"}]" > "$scratch/imports.json"
+printf '%s\n' "[{\"address\":\"cloudflare_bot_management.primary\",\"id\":\"$zone\"},{\"address\":\"cloudflare_zone_setting.email_obfuscation\",\"id\":\"$zone/email_obfuscation\"}]" >"$scratch/imports.json"
 bot_import=$(change cloudflare_bot_management.primary cloudflare_bot_management '["update"]' '{"fight_mode":true,"enable_js":true}' '{"fight_mode":false,"enable_js":false}' "{\"id\":\"$zone\"}")
 obfuscation_import=$(change cloudflare_zone_setting.email_obfuscation cloudflare_zone_setting '["update"]' '{"setting_id":"email_obfuscation","value":"on"}' '{"setting_id":"email_obfuscation","value":"off"}' "{\"id\":\"$zone/email_obfuscation\"}")
 printf '%s\n' "$bot_import" "$obfuscation_import" | plan | check
 # The import list names only the other resource, so only the action rule can refuse these.
-printf '%s\n' "[{\"address\":\"cloudflare_zone_setting.email_obfuscation\",\"id\":\"$zone/email_obfuscation\"}]" > "$scratch/imports.json"
-{ printf '%s\n' "$obfuscation_import"; change cloudflare_bot_management.primary cloudflare_bot_management '["create"]' null '{"fight_mode":false}' null; } | reject "created bot management"
-printf '%s\n' "[{\"address\":\"cloudflare_bot_management.primary\",\"id\":\"$zone\"}]" > "$scratch/imports.json"
-{ printf '%s\n' "$bot_import"; change cloudflare_zone_setting.email_obfuscation cloudflare_zone_setting '["forget"]' '{"setting_id":"email_obfuscation","value":"on"}' null null; } | reject "forgotten zone setting"
-printf '%s\n' "[{\"address\":\"cloudflare_bot_management.primary\",\"id\":\"$zone\"},{\"address\":\"cloudflare_zone_setting.email_obfuscation\",\"id\":\"$zone/email_obfuscation\"}]" > "$scratch/imports.json"
-{ printf '%s\n' "$bot_import" "$obfuscation_import"
-  change cloudflare_zone_setting.rocket_loader cloudflare_zone_setting '["update"]' '{"setting_id":"rocket_loader","value":"off"}' '{"setting_id":"rocket_loader","value":"on"}' null; } | reject "update of an unlisted zone setting"
+printf '%s\n' "[{\"address\":\"cloudflare_zone_setting.email_obfuscation\",\"id\":\"$zone/email_obfuscation\"}]" >"$scratch/imports.json"
+{
+  printf '%s\n' "$obfuscation_import"
+  change cloudflare_bot_management.primary cloudflare_bot_management '["create"]' null '{"fight_mode":false}' null
+} | reject "created bot management"
+printf '%s\n' "[{\"address\":\"cloudflare_bot_management.primary\",\"id\":\"$zone\"}]" >"$scratch/imports.json"
+{
+  printf '%s\n' "$bot_import"
+  change cloudflare_zone_setting.email_obfuscation cloudflare_zone_setting '["forget"]' '{"setting_id":"email_obfuscation","value":"on"}' null null
+} | reject "forgotten zone setting"
+printf '%s\n' "[{\"address\":\"cloudflare_bot_management.primary\",\"id\":\"$zone\"},{\"address\":\"cloudflare_zone_setting.email_obfuscation\",\"id\":\"$zone/email_obfuscation\"}]" >"$scratch/imports.json"
+{
+  printf '%s\n' "$bot_import" "$obfuscation_import"
+  change cloudflare_zone_setting.rocket_loader cloudflare_zone_setting '["update"]' '{"setting_id":"rocket_loader","value":"off"}' '{"setting_id":"rocket_loader","value":"on"}' null
+} | reject "update of an unlisted zone setting"
 printf '%s\n' "$bot_import" | reject "missing zone-setting import"
-printf '%s\n' "[{\"address\":\"cloudflare_dns_record.mail_mx_01\",\"id\":\"$import_id\"}]" > "$scratch/imports.json"
+printf '%s\n' "[{\"address\":\"cloudflare_dns_record.mail_mx_01\",\"id\":\"$import_id\"}]" >"$scratch/imports.json"
 printf '%s\n' 'PASS: zone settings are imported, may be updated, and never created, forgotten or widened'
 
 # 3c. A DNS record is deleted only as a reviewed retirement: a pure delete whose
@@ -209,15 +326,17 @@ printf '%s\n' 'PASS: zone settings are imported, may be updated, and never creat
 mx02='{"name":"devantler.tech","type":"MX","content":"mx02.mail.icloud.com","ttl":3600}'
 retire_mx02=$(change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["delete"]' "$mx02" null null)
 entry='{"address":"cloudflare_dns_record.mail_mx_02","name":"devantler.tech","type":"MX","content":"mx02.mail.icloud.com"}'
-listed() { jq -cn --argjson entry "$entry" "{retire:[\$entry | $1]}" > "$scratch/retirements.json"; }
+listed() { jq -cn --argjson entry "$entry" "{retire:[\$entry | $1]}" >"$scratch/retirements.json"; }
 printf '%s\n' "$noop_import" "$retire_mx02" | reject "unlisted retirement"
 listed .
 printf '%s\n' "$noop_import" "$retire_mx02" | plan | check
 # The company Email cutover: mx01 moves in place and mx02 is retired.
-printf '%s\n' '[]' > "$scratch/imports.json"
+printf '%s\n' '[]' >"$scratch/imports.json"
 platform_mx='{"name":"devantler.tech","type":"MX","content":"mail.devantler.tech","ttl":300}'
-{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
-  printf '%s\n' "$retire_mx02"; } | plan | check
+{
+  change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$record" "$platform_mx" null
+  printf '%s\n' "$retire_mx02"
+} | plan | check
 # The repository's own list admits exactly the change dns.tf declares: the iCloud
 # DKIM record, as it is live, is retired while the mail records change in place.
 # It is checked whatever the list says, so a missing or wrong entry fails here,
@@ -226,24 +345,32 @@ cp "$root/.github/dns-retirements.json" "$scratch/retirements.json"
 live_dkim='{"name":"sig1._domainkey.devantler.tech","type":"CNAME","content":"sig1.dkim.devantler.tech.at.icloudmailadmin.com"}'
 old_spf='{"name":"devantler.tech","type":"TXT","content":"\"v=spf1 include:icloud.com ~all\""}'
 new_spf='{"name":"devantler.tech","type":"TXT","content":"\"v=spf1 -all\""}'
-{ change cloudflare_dns_record.mail_dkim_sig1 cloudflare_dns_record '["delete"]' "$live_dkim" null null
-  change cloudflare_dns_record.mail_spf cloudflare_dns_record '["update"]' "$old_spf" "$new_spf" null; } | plan | check
+{
+  change cloudflare_dns_record.mail_dkim_sig1 cloudflare_dns_record '["delete"]' "$live_dkim" null null
+  change cloudflare_dns_record.mail_spf cloudflare_dns_record '["update"]' "$old_spf" "$new_spf" null
+} | plan | check
 # Reverting a retirement declares the record again: it is created with its old
 # content, the reverted list is empty, so nothing can be deleted, and the plan
 # guard accepts it. This covers check-dns-plan.jq only. A real revert also passes
 # dns-imports.jq, the no-destructive guard, and apply-dns.sh's recovery-generation
 # check, which is why an apply's recovery package must be retained first.
-printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
-{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
-  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | plan | check
+printf '%s\n' '{"retire":[]}' >"$scratch/retirements.json"
+{
+  change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
+  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null
+} | plan | check
 # The rollback cannot smuggle a deletion: with the reverted, empty list, a
 # deleted mail record is refused however the plan is arranged.
-{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
-  printf '%s\n' "$retire_mx02"; } | reject "rollback that deletes mx02"
-{ change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["delete"]' "$platform_mx" null null
-  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null; } | reject "rollback that deletes mx01"
+{
+  change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["update"]' "$platform_mx" "$record" null
+  printf '%s\n' "$retire_mx02"
+} | reject "rollback that deletes mx02"
+{
+  change cloudflare_dns_record.mail_mx_01 cloudflare_dns_record '["delete"]' "$platform_mx" null null
+  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["create"]' null "$mx02" null
+} | reject "rollback that deletes mx01"
 listed .
-printf '%s\n' "[{\"address\":\"cloudflare_dns_record.mail_mx_01\",\"id\":\"$import_id\"}]" > "$scratch/imports.json"
+printf '%s\n' "[{\"address\":\"cloudflare_dns_record.mail_mx_01\",\"id\":\"$import_id\"}]" >"$scratch/imports.json"
 for name in Devantler.Tech. @; do
   listed ".name=\"$name\""
   printf '%s\n' "$noop_import" "$retire_mx02" | plan | check
@@ -254,27 +381,60 @@ for edit in '.content="mx01.mail.icloud.com"' '.name="www.devantler.tech"' '.typ
 done
 listed .
 for actions in '["delete","create"]' '["create","delete"]'; do
-  { printf '%s\n' "$noop_import"; change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record "$actions" "$mx02" "$mx02" null; } | reject "listed replacement $actions"
+  {
+    printf '%s\n' "$noop_import"
+    change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record "$actions" "$mx02" "$mx02" null
+  } | reject "listed replacement $actions"
 done
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["delete"]' null null null; } | reject "retirement without its prior record"
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.mail_mx_02 cloudflare_zone '["delete"]' "$mx02" null null; } | reject "listed address of a resource that is not a DNS record"
-{ printf '%s\n' "$noop_import"; change cloudflare_zone.primary cloudflare_zone '["delete"]' '{"name":"devantler.tech"}' null null; } | reject "zone delete"
-{ printf '%s\n' "$noop_import"; change 'cloudflare_r2_bucket.buckets["state"]' cloudflare_r2_bucket '["delete"]' '{"name":"state"}' null null; } | reject "bucket delete"
-{ printf '%s\n' "$noop_import"; change 'cloudflare_r2_bucket.buckets["fixture-portal-journal"]' cloudflare_r2_bucket '["create"]' null '{"name":"fixture-portal-journal","jurisdiction":"eu"}' null; } | reject "portal journal creation"
-{ printf '%s\n' "$noop_import"; change 'cloudflare_r2_bucket_lock.retention["fixture-portal-journal"]' cloudflare_r2_bucket_lock '["update"]' '{"rules":[]}' '{"rules":[{"enabled":true}]}' null; } | reject "portal journal lock update"
-{ printf '%s\n' "$noop_import"; change cloudflare_zone_setting.nel cloudflare_zone_setting '["delete"]' '{"setting_id":"nel","value":"on"}' null null; } | reject "zone setting delete"
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.mail_mx_02 cloudflare_dns_record '["delete"]' null null null
+} | reject "retirement without its prior record"
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.mail_mx_02 cloudflare_zone '["delete"]' "$mx02" null null
+} | reject "listed address of a resource that is not a DNS record"
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_zone.primary cloudflare_zone '["delete"]' '{"name":"devantler.tech"}' null null
+} | reject "zone delete"
+{
+  printf '%s\n' "$noop_import"
+  change 'cloudflare_r2_bucket.buckets["state"]' cloudflare_r2_bucket '["delete"]' '{"name":"state"}' null null
+} | reject "bucket delete"
+{
+  printf '%s\n' "$noop_import"
+  change 'cloudflare_r2_bucket.buckets["fixture-portal-journal"]' cloudflare_r2_bucket '["create"]' null '{"name":"fixture-portal-journal","jurisdiction":"eu"}' null
+} | reject "portal journal creation"
+{
+  printf '%s\n' "$noop_import"
+  change 'cloudflare_r2_bucket_lock.retention["fixture-portal-journal"]' cloudflare_r2_bucket_lock '["update"]' '{"rules":[]}' '{"rules":[{"enabled":true}]}' null
+} | reject "portal journal lock update"
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_zone_setting.nel cloudflare_zone_setting '["delete"]' '{"setting_id":"nel","value":"on"}' null null
+} | reject "zone setting delete"
 # A listed record that external-dns owns is never deleted here; one it does not own is.
 printf '%s\n' '{"retire":[{"address":"cloudflare_dns_record.www","name":"www.devantler.tech","type":"CNAME","content":"pages.example.test"},
-  {"address":"cloudflare_dns_record.portal","name":"portal.devantler.tech","type":"A","content":"192.0.2.1"}]}' > "$scratch/retirements.json"
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.www cloudflare_dns_record '["delete"]' "$www" null null; } | plan | check
-{ printf '%s\n' "$noop_import"; change cloudflare_dns_record.portal cloudflare_dns_record '["delete"]' '{"name":"portal.devantler.tech","type":"A","content":"192.0.2.1"}' null null; } | reject "retirement of an external-dns record"
+  {"address":"cloudflare_dns_record.portal","name":"portal.devantler.tech","type":"A","content":"192.0.2.1"}]}' >"$scratch/retirements.json"
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.www cloudflare_dns_record '["delete"]' "$www" null null
+} | plan | check
+{
+  printf '%s\n' "$noop_import"
+  change cloudflare_dns_record.portal cloudflare_dns_record '["delete"]' '{"name":"portal.devantler.tech","type":"A","content":"192.0.2.1"}' null null
+} | reject "retirement of an external-dns record"
 # A malformed list refuses every plan, like the handover list.
 reject_list() {
-  if printf '%s\n' "$noop_import" | plan | check 2> "$scratch/list-error"; then printf 'FAIL: retirement list %s was admitted\n' "$1" >&2; exit 1; fi
+  if printf '%s\n' "$noop_import" | plan | check 2>"$scratch/list-error"; then
+    printf 'FAIL: retirement list %s was admitted\n' "$1" >&2
+    exit 1
+  fi
   grep -Fq 'dns-retirements: invalid list' "$scratch/list-error"
 }
 twenty=$(jq -cn --argjson entry "$entry" '{retire:([$entry] + [range(19)|{address:"cloudflare_dns_record.r\(.)",name:"r\(.).devantler.tech",type:"TXT",content:"x"}])}')
-printf '%s\n' "$twenty" > "$scratch/retirements.json"
+printf '%s\n' "$twenty" >"$scratch/retirements.json"
 printf '%s\n' "$noop_import" "$retire_mx02" | plan | check
 twenty_one=$(jq -c '.retire += [{address:"cloudflare_dns_record.r19",name:"r19.devantler.tech",type:"TXT",content:"x"}]' <<<"$twenty")
 for list in "$twenty_one" '{"retire":[{"address":"cloudflare_dns_record.a","name":"devantler.tech","type":"mx","content":"x"}]}' \
@@ -289,21 +449,61 @@ for list in "$twenty_one" '{"retire":[{"address":"cloudflare_dns_record.a","name
   '{"retire":[{"address":"cloudflare_dns_record.a","name":"","type":"MX","content":"x"}]}' \
   '{"retire":[{"address":"cloudflare_dns_record.a","name":"a.devantler.tech","type":"A","content":"x"},{"address":"cloudflare_dns_record.a","name":"b.devantler.tech","type":"A","content":"y"}]}' \
   '{"retire":["cloudflare_dns_record.a"]}' '{"retire":{}}' '{"retire":[],"extra":1}' '{"other":[]}' '[]' '{"retire":[]} {"retire":[]}'; do
-  printf '%s\n' "$list" > "$scratch/retirements.json"
+  printf '%s\n' "$list" >"$scratch/retirements.json"
   reject_list "$list"
 done
-printf '%s\n' 'not json' > "$scratch/retirements.json"
-if printf '%s\n' "$noop_import" | plan | check 2>/dev/null; then printf 'FAIL: unparsable retirement list was admitted\n' >&2; exit 1; fi
+printf '%s\n' 'not json' >"$scratch/retirements.json"
+if printf '%s\n' "$noop_import" | plan | check 2>/dev/null; then
+  printf 'FAIL: unparsable retirement list was admitted\n' >&2
+  exit 1
+fi
 # The repository's own list is valid, so a typo in it cannot stop every DNS run,
 # and the apply passes it to both guards.
 cp "$root/.github/dns-retirements.json" "$scratch/retirements.json"
 printf '%s\n' "$noop_import" | plan | check
 # shellcheck disable=SC2016 # The patterns are literal apply-dns.sh text.
-{ grep -Fq 'retirements="$root/.github/dns-retirements.json"' "$root/scripts/apply-dns.sh"
+{
+  grep -Fq 'retirements="$root/.github/dns-retirements.json"' "$root/scripts/apply-dns.sh"
   grep -Fq 'assert-no-destructive-plan.sh" "$scratch/evidence/change.json" "$retirements"' "$root/scripts/apply-dns.sh"
-  grep -Fq -- '--slurpfile retirements "$retirements"' "$root/scripts/apply-dns.sh"; }
-printf '%s\n' '{"retire":[]}' > "$scratch/retirements.json"
+  grep -Fq -- '--slurpfile retirements "$retirements"' "$root/scripts/apply-dns.sh"
+}
+printf '%s\n' '{"retire":[]}' >"$scratch/retirements.json"
 printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never replaced'
+
+# The rehearsal prerequisite allows only the reviewed TTL repair and the
+# state refresh for the zone settings that already match their declaration.
+apple_before='{"id":"0000000000000000000000000000000e","name":"devantler.tech","type":"TXT","proxied":false,"content":"fictional-verification","ttl":1,"modified_on":"before"}'
+apple_after=$(jq -c '.ttl=3600 | del(.modified_on)' <<<"$apple_before")
+ttl_change=$(change cloudflare_dns_record.apple_business_verification cloudflare_dns_record '["update"]' "$apple_before" "$apple_after" null |
+  jq -c '.change.after_unknown.modified_on=true')
+bot_before=$(jq -cn --arg zone "$zone" '{zone_id:$zone,fight_mode:false,ai_bots_migration_opt_out:false}')
+bot_after=$(jq -c '.ai_bots_migration_opt_out=true' <<<"$bot_before")
+bot_drift=$(change cloudflare_bot_management.primary cloudflare_bot_management '["update"]' "$bot_before" "$bot_after" null)
+bot_noop=$(change cloudflare_bot_management.primary cloudflare_bot_management '["no-op"]' "$bot_after" "$bot_after" null)
+reconciliation=$(printf '%s\n' "$ttl_change" "$bot_noop" |
+  jq -cs --argjson drift "$bot_drift" '{format_version:"1.2",errored:false,resource_changes:.,resource_drift:[$drift]}')
+reconcile() { jq -es --arg phase "$1" -f "$root/scripts/check-dns-rehearsal-reconciliation.jq" >/dev/null; }
+reconcile change <<<"$reconciliation"
+jq 'del(.resource_drift)' <<<"$reconciliation" | reconcile change
+jq '.resource_changes[0].change |= (.actions=["no-op"] | .before=.after | .after_unknown={})' \
+  <<<"$reconciliation" >"$scratch/remaining-drift.json"
+jq 'del(.resource_drift)' "$scratch/remaining-drift.json" | reconcile converged
+if jq 'del(.resource_drift, .resource_changes[0])' "$scratch/remaining-drift.json" | reconcile converged; then exit 1; fi
+if reconcile converged <"$scratch/remaining-drift.json"; then exit 1; fi
+for mutation in '.errored=true' '.deferred_changes=[{}]' '.complete=false' \
+  '.resource_changes[0].address="cloudflare_dns_record.other"' '.resource_changes[0].change.after.ttl=7200' \
+  '.resource_changes[0].change.after.content="another-value"' '.resource_changes[0].change.after_unknown.content=true' \
+  '.resource_changes[0].change.importing={id:"new-id"}' '.resource_changes[0].previous_address="cloudflare_dns_record.other"' \
+  '.resource_changes[1].change.actions=["update"]' '.resource_changes[1].change.before.fight_mode=true' \
+  '.resource_drift[0].change.after.zone_id="other-zone"' '.resource_drift[0].change.after.fight_mode=true' \
+  '.resource_drift += [.resource_drift[0]]' '.resource_drift[0].address="cloudflare_r2_bucket.unrelated"' \
+  '.output_changes.example={actions:["update"]}'; do
+  if jq "$mutation" <<<"$reconciliation" | reconcile change; then
+    printf 'FAIL: rehearsal DNS gate admitted %s\n' "$mutation" >&2
+    exit 1
+  fi
+done
+printf '%s\n' 'PASS: the rehearsal prerequisite allows only its TTL repair and verifies drift-free recovery'
 
 # 4. The declared mail records are the ones the company Email depends on: the
 # domain's mail goes to the platform's mail server alone (platform#5481).
@@ -311,7 +511,10 @@ printf '%s\n' 'PASS: DNS records are deleted only as reviewed retirements, never
 # apex record delivering to the platform's mail server, with priority 10. Records
 # in the private configuration, and a type built from an expression, are outside
 # this check.
-need() { printf 'FAIL: declared Email records: %s\n' "$1" >&2; exit 1; }
+need() {
+  printf 'FAIL: declared Email records: %s\n' "$1" >&2
+  exit 1
+}
 [[ $(cat "$root"/*.tf | sed -E 's/^[[:space:]]*#.*//' | grep -oE '(^|[^[:alnum:]_])type[[:space:]]*=[[:space:]]*"[Mm][Xx]"' | wc -l) -eq 1 ]] ||
   need 'exactly one MX record is declared'
 # declares <resource> <attribute> <value as written>: the resource's own block sets it.
@@ -332,9 +535,29 @@ declares mail_mx_01 priority 10
 declares mail_spf name '"devantler.tech"'
 declares mail_spf type '"TXT"'
 declares mail_spf content '"\"v=spf1 -all\""'
-declares mail_dmarc name '"_dmarc.devantler.tech"'
-declares mail_dmarc type '"TXT"'
-declares mail_dmarc content '"\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\""'
+# The record sets that moved to the platform's external-dns (ADR 0003, decision 6):
+# OpenTofu forgets each, and the ownership record that handed it over, without
+# destroying them, and this tenant's DNSEndpoint keeps declaring the set. The
+# DMARC record keeps its exact value there.
+forgets() {
+  awk -v from="cloudflare_dns_record.$1" '
+    /^removed \{/ { inb = 1; hit = 0; keep = 0; next }
+    inb && $1 == "from" && $3 == from { hit = 1 }
+    inb && $1 == "destroy" && $3 == "false" { keep = 1 }
+    inb && /^\}/ { if (hit && keep) found = 1; inb = 0 }
+    END { exit !found }' "$root/dns.tf" || need "$1 is forgotten without being destroyed"
+}
+for record in ksail_docs mail_dmarc github_organization_verification \
+  github_pages_verification_personal github_pages_verification_organization \
+  visual_studio_marketplace_verification; do
+  forgets "$record"
+  forgets "${record}_external_dns_owner"
+  ! grep -qF "resource \"cloudflare_dns_record\" \"${record}_external_dns_owner\"" "$root/dns.tf" ||
+    need "${record}_external_dns_owner is no longer managed here"
+done
+grep -qF -- "- '\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\"'" \
+  < <(grep -A4 -F -- '- dnsName: _dmarc.devantler.tech' "$root/deploy/dns-endpoint.yaml") ||
+  need 'the DNSEndpoint declares the DMARC record'
 # iCloud neither receives nor sends for the domain, in any case or position.
 if grep -qi 'icloud' < <(sed -E 's/(^|[[:space:]])#.*//' "$root"/*.tf); then
   need 'no record names iCloud'

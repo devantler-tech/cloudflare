@@ -8,7 +8,7 @@ mkdir -p "$work_dir/bin" "$work_dir/parse"
 probe="$repo_root/scripts/check-cloudflare-connection.sh"
 fixture_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
-cat > "$work_dir/bin/curl" <<'STUB'
+cat >"$work_dir/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'attempt\n' >> "$CF_FIXTURE_ATTEMPTS_FILE"
@@ -71,8 +71,8 @@ run_probe() {
     wrong-confirmation) confirmation='VERIFY_READ_ONLY"; exit 0; #' ;;
     missing-tool) probe_path="$work_dir/bin" ;;
   esac
-  : > "$work_dir/calls"
-  : > "$work_dir/attempts"
+  : >"$work_dir/calls"
+  : >"$work_dir/attempts"
   if [[ $scenario == inherited-trace ]]; then
     set -- /bin/bash -x "$probe"
   else
@@ -80,10 +80,19 @@ run_probe() {
   fi
   env PATH="$probe_path" CF_FIXTURE_CASE="$scenario" CF_FIXTURE_CALLS_FILE="$work_dir/calls" CF_FIXTURE_ATTEMPTS_FILE="$work_dir/attempts" \
     CLOUDFLARE_API_TOKEN="$token" GITHUB_REF="$ref" GITHUB_EVENT_NAME="$event" \
-    CONFIRMATION="$confirmation" "$@" > "$work_dir/$scenario.out" 2>&1 || probe_rc=$?
-  [[ $probe_rc == "$expected_rc" ]] || { echo "FAIL $scenario: expected exit $expected_rc, got $probe_rc" >&2; exit 1; }
-  [[ $(wc -l < "$work_dir/calls" | tr -d ' ') == "$expected_calls" ]] || { echo "FAIL $scenario: unexpected provider request count" >&2; exit 1; }
-  [[ $(wc -l < "$work_dir/attempts" | tr -d ' ') == "$expected_calls" ]] || { echo "FAIL $scenario: an unsafe request was attempted" >&2; exit 1; }
+    CONFIRMATION="$confirmation" "$@" >"$work_dir/$scenario.out" 2>&1 || probe_rc=$?
+  [[ $probe_rc == "$expected_rc" ]] || {
+    echo "FAIL $scenario: expected exit $expected_rc, got $probe_rc" >&2
+    exit 1
+  }
+  [[ $(wc -l <"$work_dir/calls" | tr -d ' ') == "$expected_calls" ]] || {
+    echo "FAIL $scenario: unexpected provider request count" >&2
+    exit 1
+  }
+  [[ $(wc -l <"$work_dir/attempts" | tr -d ' ') == "$expected_calls" ]] || {
+    echo "FAIL $scenario: an unsafe request was attempted" >&2
+    exit 1
+  }
   if grep -Eq 'AAAAAAAAAAAA|222222222222|333333333333|Authorization:' "$work_dir/$scenario.out"; then
     echo "FAIL $scenario: private request material reached output" >&2
     exit 1
@@ -112,8 +121,8 @@ run_probe inactive 2 2
 # empty, disposable module has no provider, backend or production credential.
 workflow="$repo_root/.github/workflows/cloudflare-connection.yaml"
 expression=$(jq -nr --arg path "$workflow" '"jsonencode(yamldecode(file(" + ($path|tojson) + ")))"')
-printf '%s\n' "$expression" | tofu -chdir="$work_dir/parse" console -no-color > "$work_dir/workflow-string.json"
-jq -r . "$work_dir/workflow-string.json" > "$work_dir/workflow.json"
+printf '%s\n' "$expression" | tofu -chdir="$work_dir/parse" console -no-color >"$work_dir/workflow-string.json"
+jq -r . "$work_dir/workflow-string.json" >"$work_dir/workflow.json"
 
 check_workflow() {
   jq -e '
@@ -141,23 +150,27 @@ check_workflow() {
   ' "$1" >/dev/null
 }
 check_workflow "$work_dir/workflow.json"
-jq -r '.jobs.check.steps[0].run' "$work_dir/workflow.json" > "$work_dir/guard.sh"
+jq -r '.jobs.check.steps[0].run' "$work_dir/workflow.json" >"$work_dir/guard.sh"
 env GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch CONFIRMATION=VERIFY_READ_ONLY bash "$work_dir/guard.sh"
 for scenario in wrong-ref wrong-event wrong-confirmation; do
-  ref=refs/heads/main; event=workflow_dispatch; confirmation=VERIFY_READ_ONLY
+  ref=refs/heads/main
+  event=workflow_dispatch
+  confirmation=VERIFY_READ_ONLY
   case $scenario in
     wrong-ref) ref=refs/heads/unreviewed ;;
     wrong-event) event=pull_request ;;
     wrong-confirmation) confirmation='VERIFY_READ_ONLY"; exit 0; #' ;;
   esac
-  if env GITHUB_REF="$ref" GITHUB_EVENT_NAME="$event" CONFIRMATION="$confirmation" bash "$work_dir/guard.sh" > /dev/null 2>&1; then
-    echo "FAIL inline guard accepted $scenario" >&2; exit 1
+  if env GITHUB_REF="$ref" GITHUB_EVENT_NAME="$event" CONFIRMATION="$confirmation" bash "$work_dir/guard.sh" >/dev/null 2>&1; then
+    echo "FAIL inline guard accepted $scenario" >&2
+    exit 1
   fi
 done
 for mutation in '.permissions.contents="write"' '.on.push={}' '.jobs.check.steps|=.[1:]' '.jobs.check.steps[0].env.CLOUDFLARE_API_TOKEN="exposed-before-guard"' '.jobs.check.steps[1].with.token="provider-key"'; do
-  jq "$mutation" "$work_dir/workflow.json" > "$work_dir/mutant.json"
+  jq "$mutation" "$work_dir/workflow.json" >"$work_dir/mutant.json"
   if check_workflow "$work_dir/mutant.json"; then
-    echo 'FAIL unsafe workflow control accepted' >&2; exit 1
+    echo 'FAIL unsafe workflow control accepted' >&2
+    exit 1
   fi
 done
 printf '%s\n' 'PASS: read-only Cloudflare connection and workflow failure controls'

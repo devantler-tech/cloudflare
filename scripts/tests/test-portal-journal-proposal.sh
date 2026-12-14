@@ -2,8 +2,10 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
-# shellcheck source=scripts/portal-journal-plan-common.sh
-source "$root/scripts/portal-journal-plan-common.sh"
+# shellcheck source=scripts/portal-journal-plan-common.shlib
+source "$root/scripts/portal-journal-plan-common.shlib"
+# shellcheck source=scripts/tests/provider-cli-fixture.shlib
+source "$root/scripts/tests/provider-cli-fixture.shlib"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -113,92 +115,66 @@ printf '%s\n' 'PASS: the read-only workflow refuses unauthorized dispatches befo
 # The fixture has no network path. Test shims record calls and authority.
 mkdir "$scratch/bin"
 touch "$scratch/root/main.tf" "$scratch/root/.terraform.lock.hcl"
-cat >"$scratch/bin/findmnt" <<'SH'
-#!/usr/bin/env bash
-[[ $* == '-n -o FSTYPE --target /dev/shm' ]] || exit 1
-printf '%s\n' tmpfs
-SH
-cat >"$scratch/bin/mktemp" <<'SH'
-#!/usr/bin/env bash
-base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-if [[ $# == 2 && $1 == -d && $2 == /dev/shm/cloudflare-portal-journal.XXXXXXXX ]]; then
-  exec /usr/bin/mktemp -d "$base/runner.XXXXXXXX"
-fi
-exec /usr/bin/mktemp "$@"
-SH
+fixture_portal_tmpfs "$scratch/bin" /dev/shm/cloudflare-portal-journal.XXXXXXXX
 cat >"$scratch/bin/curl" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 base=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
-authorization=$(cat)
-header='' request_body='' signing=''
-while (($#)); do
-  case $1 in
-    --request) method=$2; shift ;;
-    --url) url=$2; shift ;;
-    --output) output=$2; shift ;;
-    --header) header=$2; shift ;;
-    --data-binary) request_body=${2#@}; shift ;;
-    --aws-sigv4) signing=$2; shift ;;
-  esac
-  shift
-done
-prefix=https://api.cloudflare.com/client/v4/accounts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-if [[ $url == "$prefix/"* ]]; then
-  [[ $authorization == 'header = "Authorization: Bearer synthetic-cloudflare-plan-token"' ]]
-fi
-case "$method $url" in
+source "$base/root/scripts/tests/provider-cli-fixture.shlib"
+fixture_portal_curl_request synthetic-cloudflare-plan-token "$@"
+case "${curl_args[method]} ${curl_args[url]}" in
   "GET $prefix/r2/buckets/fixture-portal-journal")
-    [[ $header == 'cf-r2-jurisdiction: eu' ]]
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
     if [[ $(cat "$base/scenario") == occupied ]]; then
-      printf '%s' '{"success":true,"result":{"name":"fixture-portal-journal"}}' >"$output"
+      printf '%s' '{"success":true,"result":{"name":"fixture-portal-journal"}}' >"${curl_args[output]}"
       printf 200
     else
-      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+      printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"${curl_args[output]}"
       printf 404
     fi
     ;;
   "GET $prefix/r2/buckets/platform-recovery"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery")
     # A default-jurisdiction bucket is addressed without a jurisdiction header.
-    [[ -z $header ]]
-    printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"$output"
+    [[ -z ${curl_args[header]} ]]
+    printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"${curl_args[output]}"
     printf 404
     ;;
   "GET $prefix/tokens/verify")
-    printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"$output"
+    printf '%s' '{"success":true,"errors":[],"result":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","status":"active"}}' >"${curl_args[output]}"
     printf 200
     ;;
   "POST $prefix/r2/temp-access-credentials")
-    jq -e '.permission=="object-read-only" and .prefixes==null and .objects==["cloudflare/production.tfstate"] and .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "$request_body" >/dev/null
-    jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"$output"
+    jq -e '.permission=="object-read-only" and .prefixes==null and .objects==["cloudflare/production.tfstate"] and .bucket=="cloudflare-bootstrap-state" and .ttlSeconds==900' "${curl_args[request_body]}" >/dev/null
+    jq -n '{success:true,errors:[],result:{accessKeyId:("a"*32),secretAccessKey:("b"*64),sessionToken:"SYNTHETIC_SESSION_TOKEN"}}' >"${curl_args[output]}"
     printf 200
     ;;
   'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
     expected=$(printf '%s\n' 'user = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'header = "x-amz-security-token: SYNTHETIC_SESSION_TOKEN"')
-    [[ $signing == aws:amz:auto:s3 && $authorization == "$expected" ]]
+    [[ ${curl_args[signing]} == aws:amz:auto:s3 && ${curl_args[authorization]} == "$expected" ]]
     printf '%s\n' 'state GET' >>"$base/state-calls"
     case $(cat "$base/scenario") in
-      unavailable-state) printf '%s' '<Error>AccessDenied</Error>' >"$output"; printf 403 ;;
-      duplicate-state) printf '%s' '{"serial":2,"serial":3}' >"$output"; printf 200 ;;
-      new-generation) jq '.serial+=1' "$base/state.json" >"$output"; printf 200 ;;
-      other-content|serializer-drift) jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"; printf 200 ;;
+      unavailable-state) printf '%s' '<Error>AccessDenied</Error>' >"${curl_args[output]}"; printf 403 ;;
+      duplicate-state) printf '%s' '{"serial":2,"serial":3}' >"${curl_args[output]}"; printf 200 ;;
+      new-generation) jq '.serial+=1' "$base/state.json" >"${curl_args[output]}"; printf 200 ;;
+      canonical-custody) jq -cS '.' "$base/state.json" >"${curl_args[output]}"; printf 200 ;;
+      other-content|serializer-drift) jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"${curl_args[output]}"; printf 200 ;;
       unstable-conflict)
         if [[ $(wc -l <"$base/state-calls") -eq 1 ]]; then
-          jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"$output"
+          jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"${curl_args[output]}"
         else
-          jq '.outputs={changed:{value:"different"}}' "$base/state.json" >"$output"
+          jq '.outputs={changed:{value:"different"}}' "$base/state.json" >"${curl_args[output]}"
         fi
         printf 200
         ;;
       changed-state)
         if [[ $(wc -l <"$base/state-calls") -eq 2 ]]; then
-          jq '.serial+=1' "$base/state.json" >"$output"
+          jq '.serial+=1' "$base/state.json" >"${curl_args[output]}"
         else
-          cp "$base/state.json" "$output"
+          cp "$base/state.json" "${curl_args[output]}"
         fi
         printf 200
         ;;
-      *) cp "$base/state.json" "$output"; printf 200 ;;
+      *) cp "$base/state.json" "${curl_args[output]}"; printf 200 ;;
     esac
     ;;
   *) exit 31 ;;
@@ -232,7 +208,11 @@ case "${dir##*/} $*" in
     ;;
   'work plan -input=false -no-color -out=portal-journal.tfplan')
     [[ ${CLOUDFLARE_API_TOKEN:-} == synthetic-cloudflare-plan-token && -z ${AWS_SESSION_TOKEN:-} ]]
-    cmp -s "$base/state.json" "$dir/terraform.tfstate"
+    if [[ $(cat "$base/scenario") == canonical-custody ]]; then
+      jq -cS '.' "$base/state.json" | cmp -s - "$dir/terraform.tfstate"
+    else
+      cmp -s "$base/state.json" "$dir/terraform.tfstate"
+    fi
     printf '%s\n' 'synthetic private plan diagnostic'
     ;;
   'work show -json portal-journal.tfplan')
@@ -307,6 +287,12 @@ if ! run_proposal raw-custody; then
 fi
 jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
   "$scratch/result-raw-custody/manifest.json" >/dev/null
+if ! run_proposal canonical-custody; then
+  cat "$scratch/run.out" >&2
+  exit 1
+fi
+jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
+  "$scratch/result-canonical-custody/manifest.json" >/dev/null
 
 # The platform recovery bucket: one default-jurisdiction bucket, no lock. The
 # private journal name input is ignored for this profile.
@@ -353,10 +339,13 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
   fi
   [[ ! -e "$scratch/result-$scenario" ]]
   case $scenario in
-    occupied) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"; [[ ! -s "$scratch/tofu-calls" ]] ;;
+    occupied)
+      grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"
+      [[ ! -s "$scratch/tofu-calls" ]]
+      ;;
     unavailable-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-read' "$scratch/run.out" ;;
     duplicate-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-parse' "$scratch/run.out" ;;
-    new-generation|other-content|serializer-drift)
+    new-generation | other-content | serializer-drift)
       verdict=retained-generation
       if [[ $scenario != new-generation ]]; then verdict=retained-content; fi
       grep -qx "CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=$verdict" "$scratch/run.out"
@@ -376,10 +365,13 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
         jq -e '.serial==3 and .outputs=={}' "$scratch/conflict-state.json" >/dev/null
       fi
       ;;
-    unstable-conflict) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-capture-changed' "$scratch/run.out"; [[ ! -e "$scratch/conflict-$scenario" ]] ;;
+    unstable-conflict)
+      grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-capture-changed' "$scratch/run.out"
+      [[ ! -e "$scratch/conflict-$scenario" ]]
+      ;;
     unrelated-plan) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out" ;;
     changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-changed' "$scratch/run.out" ;;
   esac
 done
-[[ ! -e "$scratch/conflict-accepted" && ! -e "$scratch/conflict-raw-custody" ]]
+[[ ! -e "$scratch/conflict-accepted" && ! -e "$scratch/conflict-raw-custody" && ! -e "$scratch/conflict-canonical-custody" ]]
 printf '%s\n' 'PASS: a new journal yields encrypted evidence only from a read-only state session and an unchanged retained generation.'

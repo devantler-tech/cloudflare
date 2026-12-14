@@ -9,6 +9,12 @@ name: DNS plan and guarded apply
         options: [plan, apply]
         default: plan
         required: true
+      scope:
+        description: Limit the journal rehearsal prerequisite to its DNS repair
+        type: choice
+        options: [reviewed-changes, portal-rehearsal]
+        default: reviewed-changes
+        required: true
       confirmation:
         description: Type PLAN_DNS for plan, or APPLY_DNS for apply
         type: string
@@ -30,6 +36,7 @@ jobs:
       - name: Require the confirmed first-attempt main dispatch
         env:
           DNS_MODE: ${{ inputs.mode }}
+          DNS_SCOPE: ${{ inputs.scope }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/cloudflare || "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted || "$GITHUB_WORKFLOW_REF" != devantler-tech/cloudflare/.github/workflows/dns-apply.yaml@refs/heads/main ]]; then
@@ -37,6 +44,10 @@ jobs:
             exit 2
           fi
           if [[ ! ( "$DNS_MODE" == plan && "$CONFIRMATION" == PLAN_DNS ) && ! ( "$DNS_MODE" == apply && "$CONFIRMATION" == APPLY_DNS ) ]]; then
+            echo 'CLOUDFLARE_DNS_CHANGE=UNVERIFIED stage=dispatch' >&2
+            exit 2
+          fi
+          if [[ "$DNS_SCOPE" != reviewed-changes && "$DNS_SCOPE" != portal-rehearsal ]]; then
             echo 'CLOUDFLARE_DNS_CHANGE=UNVERIFIED stage=dispatch' >&2
             exit 2
           fi
@@ -64,6 +75,7 @@ jobs:
         id: change
         env:
           DNS_MODE: ${{ inputs.mode }}
+          DNS_SCOPE: ${{ inputs.scope }}
           DNS_PHASE: change
           CONFIRMATION: ${{ inputs.confirmation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -99,9 +111,14 @@ jobs:
     steps:
       - name: Require the confirmed first-attempt main dispatch
         env:
+          DNS_SCOPE: ${{ inputs.scope }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/main || "$GITHUB_REPOSITORY" != devantler-tech/cloudflare || "$GITHUB_ACTOR" != devantler || "$GITHUB_RUN_ATTEMPT" != 1 || "$RUNNER_ENVIRONMENT" != github-hosted || "$GITHUB_WORKFLOW_REF" != devantler-tech/cloudflare/.github/workflows/dns-apply.yaml@refs/heads/main || "$CONFIRMATION" != APPLY_DNS ]]; then
+            echo 'CLOUDFLARE_DNS_CHANGE=UNVERIFIED stage=dispatch' >&2
+            exit 2
+          fi
+          if [[ "$DNS_SCOPE" != reviewed-changes && "$DNS_SCOPE" != portal-rehearsal ]]; then
             echo 'CLOUDFLARE_DNS_CHANGE=UNVERIFIED stage=dispatch' >&2
             exit 2
           fi
@@ -129,6 +146,7 @@ jobs:
         id: recovery
         env:
           DNS_MODE: apply
+          DNS_SCOPE: ${{ inputs.scope }}
           DNS_PHASE: recover
           CONFIRMATION: ${{ inputs.confirmation }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

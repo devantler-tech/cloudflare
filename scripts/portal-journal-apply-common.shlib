@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
-# shellcheck source=scripts/portal-journal-plan-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-plan-common.sh"
+# shellcheck shell=bash
+# shellcheck source=scripts/portal-journal-plan-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-plan-common.shlib"
 
 # Accept a successful prerequisite dispatch from this exact protected source.
 portal_journal_workflow_run() {
@@ -20,6 +20,14 @@ portal_journal_workflow_run() {
 
 portal_journal_plan_run() {
   portal_journal_workflow_run "$@" .github/workflows/portal-journal-plan.yaml
+}
+
+# Called after the prerequisite run and its protected source have been checked.
+portal_journal_download_custody() {
+  local root=$1 directory=$2 source=$3 run=$4
+  gh run download "$run" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
+    --dir "$directory" >/dev/null 2>&1 || return 1
+  portal_journal_custody_receipt "$root" "$directory" "$source" "$run"
 }
 
 # Verify the successful custody workflow's independent artifact readback,
@@ -76,9 +84,10 @@ portal_journal_plan_receipt() (
 # Use Cloudflare readback to establish the bucket's effective protections even
 # when the desired OpenTofu configuration and its state agree. The journal must
 # carry its 30-day lock. The recovery and witness buckets must permit their
-# owners to remove objects. The provisioned witness URL must be disabled.
+# owners to remove objects. The provisioned witness and rehearsal control URLs
+# must be disabled. The rehearsal control bucket has no custom domains.
 portal_journal_live_protection() {
-  local profile=$1 bucket=$2 properties=$3 lock=$4 lifecycle=$5 domain=${6:-} file jurisdiction
+  local profile=$1 bucket=$2 properties=$3 lock=$4 lifecycle=$5 domain=${6:-} custom_domains=${7:-} file jurisdiction
   jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
   for file in "$properties" "$lock" "$lifecycle"; do
     [[ -f $file && ! -L $file && $(wc -c <"$file") -le 32768 ]] || return 1
@@ -96,14 +105,21 @@ portal_journal_live_protection() {
         .condition.type=="Age" and .condition.maxAgeSeconds==2592000 and .condition.date==null)' \
       "$lock" >/dev/null 2>&1 || return 1
   fi
-  if [[ $profile == witness-discovery ]]; then
+  if [[ $profile == witness-discovery || $profile == portal-rehearsal-control ]]; then
     [[ $bucket == "$(bucket_profile_name "$profile")" && -f $domain && ! -L $domain &&
-      $(wc -c <"$domain") -le 32768 ]] || return 1
+    $(wc -c <"$domain") -le 32768 ]] || return 1
     state_unique_json "$domain" || return 1
     jq -e '.success==true and (.errors==null or .errors==[]) and .result.enabled==false' \
       "$domain" >/dev/null 2>&1 || return 1
   fi
-  jq -e '.result.rules | type=="array" and all(.[];
+  if [[ $profile == portal-rehearsal-control ]]; then
+    [[ -f $custom_domains && ! -L $custom_domains && $(wc -c <"$custom_domains") -le 32768 ]] || return 1
+    state_unique_json "$custom_domains" || return 1
+    jq -e '.success==true and (.errors==null or .errors==[]) and .result.domains==[]' \
+      "$custom_domains" >/dev/null 2>&1 || return 1
+  fi
+  jq -e '.result | (if has("rules") then .rules else [] end) |
+    type=="array" and all(.[];
     (.enabled|type=="boolean") and (.enabled==false or .deleteObjectsTransition==null))' \
     "$lifecycle" >/dev/null 2>&1
 }

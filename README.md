@@ -37,18 +37,28 @@ A new R2 bucket is added through the protected portal journal workflows. Each
 addition has a fixed, reviewed profile, chosen with the workflows' `bucket`
 input:
 
-| Profile | Bucket | Settings |
-|---|---|---|
-| `portal-journal` | the private name in `CLOUDFLARE_PORTAL_JOURNAL_BUCKET` | EU jurisdiction, Standard class, 30-day retention lock |
-| `platform-recovery` | `platform-recovery` | default jurisdiction, automatic location, Standard class, no retention lock and no lifecycle rule, so its owners can delete their own expired data |
-| `witness-discovery` | `world-at-ruin-witness-discovery` | default jurisdiction, automatic location, Standard class, no retention lock or lifecycle rule, with the development URL disabled |
+- `portal-journal` uses the private bucket name in
+  `CLOUDFLARE_PORTAL_JOURNAL_BUCKET`, EU jurisdiction, Standard class, and a
+  30-day retention lock.
+- `platform-recovery` uses the bucket of the same name, default jurisdiction,
+  automatic location, and Standard class. Owners can delete their own expired
+  data because the bucket has no retention lock or lifecycle rule.
+- `witness-discovery` uses `world-at-ruin-witness-discovery`, default
+  jurisdiction, automatic location, and Standard class. The bucket has no
+  retention lock or lifecycle rule, and its development URL is disabled.
 
 The plan check reads one full saved plan and binds it to the reviewed account,
 bucket and profile. It permits creation of that bucket (and, for the journal,
 its lock), and accepts an unchanged plan after provisioning. The witness
 profile uses `scripts/check-witness-discovery-plan.jq` with `operation=provision`
-and requires exactly the private bucket and its disabled development URL. Run the journal or recovery check
-against private plan JSON with `jq -se --arg account "$account_id" --arg bucket "$bucket_name" --arg profile "$profile" -f scripts/check-portal-journal-plan.jq "$plan_file"`.
+and requires exactly the private bucket and its disabled development URL. Run
+the journal or recovery check against private plan JSON with this command.
+
+```sh
+jq -se --arg account "$account_id" --arg bucket "$bucket_name" \
+  --arg profile "$profile" -f scripts/check-portal-journal-plan.jq "$plan_file"
+```
+
 The protected workflow owns plan generation, state custody and apply. Every
 bucket keeps `prevent_destroy`.
 
@@ -72,7 +82,8 @@ You need:
 - [ShellCheck](https://github.com/koalaman/shellcheck#installing), `jq`, and
   [age](https://github.com/FiloSottile/age) (`age` and `age-keygen` on `PATH`;
   CI verifies the pinned 1.3.2 release archive before using it);
-- Bash 5 or newer as `bash` on `PATH`, GNU coreutils `timeout`, Go, and curl with AWS V4 signing support; and
+- Bash 5 or newer as `bash` on `PATH`, GNU coreutils `timeout`, Go, curl
+  with AWS V4 signing support, `zip`, and `unzip`; and
 - network access to `registry.opentofu.org` and to GitHub's release downloads,
   where OpenTofu fetches the pinned Cloudflare provider on the first run.
 
@@ -91,8 +102,8 @@ scripts/test.sh
 ```
 
 It lints the shell scripts, runs the destructive-plan and recovery-package
-guards against their fixtures, checks formatting, downloads the provider with the backend switched
-off (`tofu init -backend=false`) and validates the configuration against the
+guards against their fixtures, checks formatting, downloads the provider with
+the backend switched off (`tofu init -backend=false`) and validates it against the
 provider's schema. On success it exits 0, and the output includes these two
 lines:
 
@@ -169,7 +180,7 @@ using synthetic state in an isolated, run-specific prefix. It derives a
 encrypted evidence, and never opens the authoritative state key. The recovered
 configuration must match the reviewed encrypted generation before any API call.
 It first migrates local synthetic state with the native CLI, accepting only an
-empty destination; a non-empty destination or unexpected prompt is refused without forcing.
+empty destination. A non-empty destination or unexpected prompt stops migration.
 An absent S3 destination is first initialized with a saved, provider-free,
 zero-change native plan so the pinned CLI retains imported lineage on its first
 write. A successful complete listing is required before trusting the native

@@ -38,10 +38,16 @@ fi
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
-curl -fsSL "${PLATFORM_PROVIDER_MANIFEST}" -o "${work}/platform.yaml" \
-  || { echo "validate-crossplane-schemas: could not read the Platform's Provider manifest at ${PLATFORM_PROVIDER_MANIFEST}" >&2; exit 2; }
-yq e 'select(.kind == "Provider" and .metadata.name == "devantler-tech-provider-cloudflare")' "${work}/platform.yaml" > "${work}/provider.yaml" \
-  || { echo "validate-crossplane-schemas: the Platform's Provider manifest does not parse" >&2; exit 2; }
+curl -fsSL "${PLATFORM_PROVIDER_MANIFEST}" -o "${work}/platform.yaml" ||
+  {
+    echo "validate-crossplane-schemas: could not read the Platform's Provider manifest at ${PLATFORM_PROVIDER_MANIFEST}" >&2
+    exit 2
+  }
+yq e 'select(.kind == "Provider" and .metadata.name == "devantler-tech-provider-cloudflare")' "${work}/platform.yaml" >"${work}/provider.yaml" ||
+  {
+    echo "validate-crossplane-schemas: the Platform's Provider manifest does not parse" >&2
+    exit 2
+  }
 package="$(yq e '.spec.package' "${work}/provider.yaml")"
 # Only one Provider document naming one release tag, with at most one lowercase sha256 digest, is
 # accepted. Anything else (no package, another package or tag, two documents) is unknown, never a
@@ -52,20 +58,33 @@ if ! [[ "${package}" =~ ^"${PACKAGE}:"(v[0-9]+\.[0-9]+\.[0-9]+)(@sha256:[0123456
 fi
 echo "validate-crossplane-schemas: validating against ${PACKAGE} ${BASH_REMATCH[1]}, the release the Platform runs"
 
-curl -fsSL "${PLATFORM_EXTERNAL_DNS_RELEASE}" -o "${work}/external-dns.yaml" \
-  || { echo "validate-crossplane-schemas: could not read the Platform's external-dns HelmRelease at ${PLATFORM_EXTERNAL_DNS_RELEASE}" >&2; exit 2; }
-chart="$(yq e 'select(.kind == "HelmRelease" and .spec.chart.spec.chart == "external-dns") | .spec.chart.spec.version' "${work}/external-dns.yaml")" \
-  || { echo "validate-crossplane-schemas: the Platform's external-dns HelmRelease does not parse" >&2; exit 2; }
+curl -fsSL "${PLATFORM_EXTERNAL_DNS_RELEASE}" -o "${work}/external-dns.yaml" ||
+  {
+    echo "validate-crossplane-schemas: could not read the Platform's external-dns HelmRelease at ${PLATFORM_EXTERNAL_DNS_RELEASE}" >&2
+    exit 2
+  }
+chart="$(yq e 'select(.kind == "HelmRelease" and .spec.chart.spec.chart == "external-dns") | .spec.chart.spec.version' "${work}/external-dns.yaml")" ||
+  {
+    echo "validate-crossplane-schemas: the Platform's external-dns HelmRelease does not parse" >&2
+    exit 2
+  }
 # One HelmRelease naming one chart release is accepted, as for the provider.
 if ! [[ "${chart}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "validate-crossplane-schemas: the Platform's external-dns chart version is not <major>.<minor>.<patch> (got '${chart}')" >&2
   exit 2
 fi
 curl -fsSL "https://raw.githubusercontent.com/kubernetes-sigs/external-dns/external-dns-helm-chart-${chart}/charts/external-dns/crds/dnsendpoints.externaldns.k8s.io.yaml" \
-  -o "${work}/dnsendpoints.yaml" \
-  || { echo "validate-crossplane-schemas: could not read the DNSEndpoint CRD of external-dns chart ${chart}" >&2; exit 2; }
+  -o "${work}/dnsendpoints.yaml" ||
+  {
+    echo "validate-crossplane-schemas: could not read the DNSEndpoint CRD of external-dns chart ${chart}" >&2
+    exit 2
+  }
 echo "validate-crossplane-schemas: validating DNSEndpoints against external-dns chart ${chart}, the release the Platform runs"
-{ cat "${work}/provider.yaml"; printf -- '---\n'; cat "${work}/dnsendpoints.yaml"; } > "${work}/extensions.yaml"
+{
+  cat "${work}/provider.yaml"
+  printf -- '---\n'
+  cat "${work}/dnsendpoints.yaml"
+} >"${work}/extensions.yaml"
 
 status=0
 "${crossplane}" resource validate "${work}/extensions.yaml" "${manifests}" \

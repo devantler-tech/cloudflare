@@ -20,27 +20,21 @@ finish() {
 trap finish EXIT
 trap 'exit 2' INT TERM
 
-[[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
-  ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
-  ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_ACTOR:-} == devantler && ${GITHUB_RUN_ATTEMPT:-} == 1 &&
-  ${RUNNER_ENVIRONMENT:-} == github-hosted && ${CONFIRMATION:-} == PLAN_PORTAL_JOURNAL &&
-  ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/portal-journal-plan.yaml@refs/heads/main &&
-  ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ ]] || stop
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(dirname -- "${BASH_SOURCE[0]}")/state-recovery-common.shlib"
+state_hosted_workflow portal-journal-plan.yaml &&
+  [[ ${BASH_VERSINFO[0]} -ge 5 && $# == 1 && -d $1 && ! -L $1 &&
+    ${CONFIRMATION:-} == PLAN_PORTAL_JOURNAL && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ ]] || stop
 root=$1
-# shellcheck source=scripts/portal-journal-plan-common.sh
-source "$root/scripts/portal-journal-plan-common.sh"
+# shellcheck source=scripts/portal-journal-plan-common.shlib
+source "$root/scripts/portal-journal-plan-common.shlib"
 
 stage=configuration
 profile=${R2_BUCKET_PROFILE:-}
-bucket_profile "$profile" || stop
-bucket=$(bucket_profile_name "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
-jurisdiction=$(bucket_profile_jurisdiction "$profile") || stop
-creates=$(bucket_profile_creates "$profile") || stop
-# Only a bucket in a jurisdiction is addressed with the jurisdiction header.
-jurisdiction_header=()
-if [[ $jurisdiction != default ]]; then jurisdiction_header=(--header "cf-r2-jurisdiction: $jurisdiction"); fi
+profile_config=$(bucket_profile_config "$profile" "${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}") || stop
+IFS=$'\t' read -r bucket jurisdiction creates <<<"$profile_config"
+mapfile -t jurisdiction_header < <(bucket_jurisdiction_header "$jurisdiction")
 [[ -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} && ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
-  $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state &&
   -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
 if [[ -n ${DIAGNOSTIC_OUTPUT_DIR:-} ]]; then
   [[ $DIAGNOSTIC_OUTPUT_DIR == /* && $DIAGNOSTIC_OUTPUT_DIR != "$OUTPUT_DIR" &&
@@ -75,9 +69,7 @@ request() {
 require_bucket_absence() {
   local status
   status=$(request GET "r2/buckets/$bucket" "$scratch/bucket.json" "${jurisdiction_header[@]}") || return 1
-  [[ $status == 404 ]] && state_unique_json "$scratch/bucket.json" &&
-    jq -e '.success==false and .result==null and (.errors|type=="array" and length>0 and all(.[]; .code==10006))' \
-      "$scratch/bucket.json" >/dev/null 2>&1
+  state_bucket_absent "$status" "$scratch/bucket.json"
 }
 
 stage='bucket-absence'
@@ -143,20 +135,19 @@ jq -e '.terraform_version=="1.12.6"' "$scratch/version.json" >/dev/null 2>&1 || 
 read_state "$scratch/state.json"
 cp -- "$scratch/remote/terraform.tfstate" "$scratch/state-object.json"
 stage=retained-state
-if ! portal_journal_state "$root" "$scratch/state.json"; then
-  # A snapshot written by the backend can have different bytes from the
-  # equivalent OpenTofu CLI serialization. Require an exact registered digest
-  # in either representation and re-read the authoritative object later.
-  if portal_journal_state "$root" "$scratch/state-object.json"; then
-    cp -- "$scratch/state-object.json" "$scratch/state.json"
-  elif jq -e --slurpfile retained "$root/recovery/backend-source/manifest.json" \
-    '.lineage==$retained[0].lineage and .serial==$retained[0].serial' "$scratch/state.json" >/dev/null 2>&1; then
-    capture_state_conflict retained-content
-  else
-    capture_state_conflict retained-generation
-  fi
+# Prefer the authenticated backend object. Older captures can match only the
+# native serialization, which is independently checked before use.
+if portal_journal_state "$root" "$scratch/state-object.json"; then
+  checkpoint="$scratch/state-object.json"
+elif portal_journal_state "$root" "$scratch/state.json"; then
+  checkpoint="$scratch/state.json"
+elif jq -e --slurpfile retained "$root/recovery/backend-source/manifest.json" \
+  '.lineage==$retained[0].lineage and .serial==$retained[0].serial' "$scratch/state.json" >/dev/null 2>&1; then
+  capture_state_conflict retained-content
+else
+  capture_state_conflict retained-generation
 fi
-cp -- "$scratch/state.json" "$scratch/work/terraform.tfstate"
+cp -- "$checkpoint" "$scratch/work/terraform.tfstate"
 
 stage=plan
 native local "$scratch/work" init -input=false -lockfile=readonly -no-color >"$scratch/init.log" 2>&1 || stop
@@ -191,7 +182,9 @@ stage=package
 desired="$scratch/work/production.auto.tfvars.json"
 age -r "$recipient" -o "$scratch/proposal/configuration.json.age" "$desired" 2>/dev/null || stop
 age -r "$recipient" -o "$scratch/proposal/plan.json.age" "$scratch/plan.json" 2>/dev/null || stop
-state_digest=$(state_hash "$scratch/state.json") || stop
+# Bind the proposal to the retained package even when the native read uses
+# another serialization of the same authenticated state.
+state_digest=$(jq -er .statePlaintextSha256 "$root/recovery/backend-source/manifest.json") || stop
 config_digest=$(state_hash "$desired") || stop
 config_cipher=$(state_hash "$scratch/proposal/configuration.json.age") || stop
 plan_digest=$(state_hash "$scratch/plan.json") || stop

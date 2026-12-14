@@ -20,8 +20,8 @@ refuse() {
 
 visibility=$1
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/witness-discovery-configuration.sh
-source "$root/scripts/witness-discovery-configuration.sh"
+# shellcheck source=scripts/witness-discovery-configuration.shlib
+source "$root/scripts/witness-discovery-configuration.shlib"
 configuration=${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-}
 provider_token=${CLOUDFLARE_API_TOKEN:-}
 unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION CLOUDFLARE_API_TOKEN
@@ -39,7 +39,7 @@ umask 077
 scratch=$(mktemp -d /dev/shm/cloudflare-witness-origin.XXXXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' INT TERM
-printf '%s' "$configuration" | backend_configuration_input > "$scratch/retained.json" || refuse
+printf '%s' "$configuration" | backend_configuration_input >"$scratch/retained.json" || refuse
 unset configuration
 backend_live_configuration "$root" "$scratch/retained.json" || refuse
 witness_trial_configuration retire "$scratch/retained.json" >/dev/null || refuse

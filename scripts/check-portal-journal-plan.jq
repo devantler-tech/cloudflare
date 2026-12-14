@@ -2,13 +2,15 @@
 # The account and bucket are bound to that caller's reviewed storage declaration.
 # $profile selects the reviewed addition: "portal-journal" (an EU bucket and its
 # 30-day retention lock) or "platform-recovery" (one default-jurisdiction
-# Standard bucket with no retention lock and no lifecycle rule).
+# Standard bucket with no retention lock and no lifecycle rule), or the
+# single unlocked EU control bucket for the portal restore rehearsal.
 def address($type; $resource):
   $type + "." + $resource + "[" + ($bucket | @json) + "]";
 
 def journal: $profile == "portal-journal";
 
-def jurisdiction: if journal then "eu" else "default" end;
+def control: $profile == "portal-rehearsal-control";
+def jurisdiction: if journal or control then "eu" else "default" end;
 
 def unchanged:
   .change.actions == ["no-op"] and .change.before == .change.after;
@@ -38,12 +40,16 @@ def correct_lock:
 
 def correct_declaration:
   .variables.account_id.value == $account
+  and (if control then any(.variables.r2_buckets.value[];
+      .jurisdiction == "eu" and .account_removal_journal == true)
+    else true end)
   and (.variables.r2_buckets.value[$bucket] |
     if journal then
       .jurisdiction == "eu" and .account_removal_journal == true and .retention_lock_days == 30
     else
-      .jurisdiction == "default" and .storage_class == "Standard" and .location == null
+      .jurisdiction == jurisdiction and .storage_class == "Standard" and .location == null
       and .retention_lock_days == null and (.account_removal_journal == false or .account_removal_journal == null)
+      and (if control then (.witness_discovery_public // false) == false else true end)
     end)
   and (.variables.r2_lifecycle_rules.value[$bucket] |
     if journal then
@@ -68,10 +74,11 @@ def correct_changes:
     and .previous_address == null and .change.importing == null
     and (.address == $bucket_address or (journal and .address == $lock_address) or unchanged));
 
-($profile == "portal-journal" or $profile == "platform-recovery")
+(journal or control or $profile == "platform-recovery")
 and ($account | test("\\A[0-9a-f]{32}\\z"))
 and ($bucket | test("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z"))
-and (if journal then $bucket != "platform-recovery" and $bucket != "world-at-ruin-witness-discovery"
+and (if journal then $bucket != "platform-recovery" and $bucket != "portal-rehearsal-control" and $bucket != "world-at-ruin-witness-discovery"
+     elif control then $bucket == "portal-rehearsal-control"
      else $bucket == "platform-recovery" end)
 and length == 1
 and (.[0] |

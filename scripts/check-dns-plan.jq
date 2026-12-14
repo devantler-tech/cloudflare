@@ -13,25 +13,23 @@
 # record it claims must be one this plan stops managing, or one that nothing
 # here manages and that the reviewed $handover[0] list (.github/dns-handover.json)
 # names. Otherwise it could hand a mail record, or any other record, to
-# external-dns, which would delete it. The typeless apex registry name is always refused,
+# external-dns, which would delete it. The list names A, AAAA, CNAME and TXT
+# records, underscore names included. It never names an ownership record, a
+# certificate challenge, which stays with its issuer, or the apex: external-dns
+# names a record's ownership record by splitting the name at its first dot, so
+# the apex's would be _externaldns.<type>-devantler.tech, outside the zone. A
+# listed record is claimed only by its own typed ownership record. The typeless apex registry name is always refused,
 # because it claims every apex record, the Email MX and TXT records included.
 #
 # Besides DNS records, only the zone settings declared in zone.tf may change:
 # the bot management configuration and the zone settings listed below. They
 # always exist, so they are imported, never created, and may be updated by the
 # reviewed change that imports them.
-def zone_settings: ["email_obfuscation", "nel"];
+include "dns-policy" {"search": "./"};
+
 def setting: .type=="cloudflare_bot_management" or
   (.type=="cloudflare_zone_setting" and (((.change.after // .change.before // {}).setting_id // "")|IN(zone_settings[])));
-def fqdn: ascii_downcase | rtrimstr(".") |
-  if .=="@" then "devantler.tech"
-  elif .=="devantler.tech" or endswith(".devantler.tech") then .
-  else .+".devantler.tech" end;
 def changed: (.change.before != .change.after) or any(.change.after_unknown|..; .==true);
-def owned($records):
-  (.name|fqdn) as $name | (.type|ascii_downcase) as $type |
-  any($records[]; (.name|fqdn) as $marker |
-    .type=="TXT" and ($marker=="_externaldns."+$name or $marker=="_externaldns."+$type+"-"+$name));
 # Every (name, type) an ownership record could claim, read both typed and typeless.
 def claims:
   (.name|fqdn|ltrimstr("_externaldns.")) as $rest |
@@ -50,8 +48,9 @@ def retired($retire; $live):
   ($before|owned($live)|not);
 . as $plan | $imports[0] as $wanted | $snapshot[0].records as $live |
 ($handover[0] | if type=="object" and keys==["externalDnsHandover"] and (.externalDnsHandover|type=="array" and length<=20) and
-   all(.externalDnsHandover[]; type=="object" and keys==["name","type"] and (.type|IN("A","AAAA","CNAME")) and
-     (.name|type=="string" and test("\\A[A-Za-z0-9.-]+\\z")))
+   all(.externalDnsHandover[]; type=="object" and keys==["name","type"] and (.type|IN("A","AAAA","CNAME","TXT")) and
+     (.name|type=="string" and test("\\A[A-Za-z0-9_.-]+\\z") and
+       (fqdn | .=="devantler.tech" or startswith("_externaldns.") or startswith("_acme-challenge.") | not)))
  then [.externalDnsHandover[] | {name:(.name|fqdn), type:(.type|ascii_downcase)}]
  else error("dns-handover: invalid list") end) as $listed |
 ($retirements | if length==1 and (.[0] | type=="object" and keys==["retire"] and

@@ -6,14 +6,14 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 mkdir -p "$scratch/repo/scripts" "$scratch/bin"
 cp "$root/scripts/read-witness-managed-origin.sh" "$scratch/repo/scripts/"
-cat > "$scratch/repo/scripts/witness-discovery-configuration.sh" <<'SH'
-source "$FIXTURE_ROOT/scripts/witness-discovery-configuration.sh"
+cat >"$scratch/repo/scripts/witness-discovery-configuration.shlib" <<'SH'
+source "$FIXTURE_ROOT/scripts/witness-discovery-configuration.shlib"
 backend_live_configuration() {
   [[ $1 == "$FIXTURE_DIR/repo" && $FIXTURE_MODE != bad-configuration && -s $2 ]]
 }
 SH
 
-cat > "$scratch/bin/tool" <<'SH'
+cat >"$scratch/bin/tool" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 case ${0##*/} in
@@ -63,10 +63,10 @@ read_origin() {
 }
 
 for mode in unsigned bad-configuration; do
-  if read_origin "$mode" private > "$scratch/out" 2> "$scratch/error"; then exit 1; fi
+  if read_origin "$mode" private >"$scratch/out" 2>"$scratch/error"; then exit 1; fi
   [[ ! -s $scratch/out && ! -e $scratch/provider-was-read ]]
 done
 [[ $(read_origin valid private) == "https://$domain" && -e $scratch/provider-was-read ]]
-if read_origin valid public > "$scratch/out" 2> "$scratch/error"; then exit 1; fi
+if read_origin valid public >"$scratch/out" 2>"$scratch/error"; then exit 1; fi
 [[ ! -s $scratch/out ]]
 printf '%s\n' 'PASS: signed-source readback binds the managed origin to the fixed retained bucket'

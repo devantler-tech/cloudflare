@@ -352,6 +352,12 @@ guarded apply** from `main` at that merged revision:
 1. `mode=plan`, confirmation `PLAN_DNS`. This changes nothing.
 2. `mode=apply`, confirmation `APPLY_DNS`, after reading the plan's summary.
 
+For the paired portal rehearsal prerequisite, select `scope=portal-rehearsal`
+for both dispatches. This scope admits only the Apple verification record's TTL
+correction to 3600 seconds. A bot-management refresh is allowed only when the
+provider has no bot-management change to apply. Both post-apply checks require a
+plan with zero changes and zero drift before the recovery checkpoint is retained.
+
 Both runs work against the authoritative R2 state through a 15-minute storage
 session derived from the existing `CLOUDFLARE_API_TOKEN`; the configuration
 comes from `CLOUDFLARE_BOOTSTRAP_CONFIGURATION`. The live state must still be
@@ -403,26 +409,37 @@ and retain the package that matches what Cloudflare actually holds. Then
 dispatch a plan to see what is still pending.
 
 To hand records to external-dns without a gap, move a whole record set at once:
-every record with the same name and type, such as all the apex TXT records.
+every record with the same name and type, such as all the `_dmarc` TXT records.
 Its `DNSEndpoint` entries must already be live, because external-dns deletes a
 record it owns that no source declares. They must match the live records
 exactly, TTL included: external-dns gives a record set one TTL, so first make
-the TTLs in a set equal through an ordinary DNS change. Never hand over the apex
-CNAME, and never create its ownership record. external-dns discards a CNAME
-whose name also has other record types it manages, and deletes it once it owns
-it. The apex CNAME stays in `dns.tf` until a `provider-cloudflare` `DNSRecord`
-adopts it (ADR 0003, decision 2). Then take three changes. Apply each only
-after the previous apply has finished and no older apply is queued or running
-(ADR 0003, decision 6):
+the TTLs in a set equal through an ordinary DNS change.
+
+Never hand over an apex record set, and never create an apex ownership record.
+external-dns names a record's ownership record by splitting the name at its
+first dot, so the apex's would be `_externaldns.<type>-devantler.tech`, a name
+outside the zone. It also discards a CNAME whose name has other record types it
+manages, and deletes it once it owns it. The plan guard refuses the apex in
+`.github/dns-handover.json`. The apex CNAME, MX and TXT records are
+`provider-cloudflare` `DNSRecord`s instead (ADR 0003, decision 2). Like every
+object that is not a handed-over record set, they stay in `dns.tf`, observed by
+Crossplane, until the change that deletes OpenTofu (ADR 0003, decision 5).
+
+Every other record set moves in three changes. Apply each only after the
+previous apply has finished and no older apply is queued or running (ADR 0003,
+decision 6):
 
 1. Replace the resource of every record in the set with a `removed` block that
    keeps the record (`lifecycle { destroy = false }`). The records stay in
    Cloudflare, and neither OpenTofu nor external-dns writes them.
 2. Create the set's ownership TXT record. external-dns owns the set from then on.
-   The plan guard's handover validator admits only A, AAAA and CNAME records
-   without underscores today. For an MX, TXT or underscore-named record, widen
-   it first, keeping its ownership checks.
+   The same change lists the set in `.github/dns-handover.json`, because
+   nothing here manages it any more. The plan guard admits A, AAAA, CNAME and
+   TXT records in that list, underscore names included, and lets only the
+   set's own typed ownership record claim them.
 3. Forget the ownership record the same way, because external-dns now owns it.
+   The same change drops the set from `.github/dns-handover.json`: no plan here
+   writes an ownership record that claims it any more.
 
 Finish all three changes for every record set before the change that deletes
 the OpenTofu apply workflows (ADR 0003, decision 5). Without those workflows, a
@@ -509,10 +526,13 @@ The portal journal workflows add one reviewed R2 bucket at a time. Choose the
 same `bucket` input in the plan and the apply: `portal-journal` (the private EU
 journal with its 30-day lock), `platform-recovery` (the platform's separate
 bucket for recovery data), or `witness-discovery` (the isolated SPIRE test
-bucket and its disabled development URL). The latter two use the default
-jurisdiction, automatic location and Standard class. Additions run one
-after another: each apply advances the state, so retain its result before the
-next plan.
+bucket and its disabled development URL). The recovery and witness buckets
+use the default jurisdiction, automatic location and Standard class.
+Choose `portal-rehearsal-control` after retaining the portal journal to add
+the private EU control bucket for the fictional restore rehearsal. Recovery
+checks its jurisdiction, disabled development URL and empty custom domain
+list before the rehearsal can register its scope. Additions run one after
+another. Retain the state from each apply before the next plan.
 
 Run **Check portal journal recovery custody** with `CHECK_PORTAL_JOURNAL_CUSTODY`
 at the signed main revision that will execute the apply. This checkpoints the
@@ -522,9 +542,15 @@ It does not replace independent authentication of a new recovery package.
 Run **Portal journal plan** with the chosen `bucket` and `PLAN_PORTAL_JOURNAL`
 at the signed main revision that will execute the apply. A successful first
 attempt must produce `encrypted-portal-journal-plan` with exactly two creates
-for the journal or witness, or one for the platform recovery bucket. It allows
-zero updates or deletes. Record the SHA-256 of that artifact's `manifest.json`
-after download.
+for the journal or witness, or one for the platform recovery or rehearsal
+control bucket. It allows zero updates or deletes. Record the SHA-256 of that
+artifact's `manifest.json` after download.
+
+The plan and apply bind to the same retained recovery manifest. A version 2
+manifest authenticates the original state bytes and the complete state with
+check results in a fixed order. The workflow accepts that order difference
+while still refusing changes to state values. A version 1 manifest requires an
+exact byte match.
 Keep the privately configured journal name out of operational output.
 
 Dispatch **Provision the protected portal journal** from the same signed main

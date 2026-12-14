@@ -1,13 +1,18 @@
 ---
-# devantler.tech's apex record: a proxied CNAME that follows www to the
-# platform gateway, which Cloudflare flattens at the apex. external-dns cannot
-# hold it, because the apex also has MX and TXT records (ADR 0003, decision 2),
-# so it is a DNSRecord. `cloudflare_dns_record.apex` in dns.tf still manages it.
+# devantler.tech's apex records. external-dns cannot hold any of them: it
+# names a record's ownership record by splitting the name at its first dot, so
+# the apex's would fall outside the zone, and it would delete the apex CNAME
+# once it owned the apex MX and TXT records. So each is a DNSRecord (ADR 0003,
+# decision 2). The `cloudflare_dns_record` resource named above each one in
+# dns.tf still manages it.
 #
-# Until the provider's view is checked against this file, it only observes
-# (managementPolicies): it changes nothing. No external name is set: the
-# provider adopts the zone's one CNAME record at the apex and records its ID as
-# the external name.
+# Until the provider's view is checked against this file, they only observe
+# (managementPolicies): they change nothing. No external name is set: the
+# provider adopts the zone's record of each one's name, type and content and
+# records its ID as the external name.
+#
+# `apex`: a proxied CNAME that follows www to the platform gateway, which
+# Cloudflare flattens at the apex.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: DNSRecord
 metadata:
@@ -27,3 +32,83 @@ spec:
     proxied: true
     comment: Follows www to the platform gateway
     flattenCname: false
+---
+# `mail_mx_01`: mail for the domain goes to the company mail server.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: devantler-tech-apex-mx
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    name: devantler.tech
+    type: MX
+    content: mail.devantler.tech
+    priority: 10
+    ttl: 3600
+    proxied: false
+---
+# `mail_spf`: no server sends with the domain itself as the envelope domain.
+# The apex TXT records share a name and type, so the provider tells them apart
+# by content, quotes included, as Cloudflare stores it.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: devantler-tech-apex-spf
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    name: devantler.tech
+    type: TXT
+    content: '"v=spf1 -all"'
+    ttl: 3600
+    proxied: false
+---
+# `apple_domain`: Apple verifies the domain.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: devantler-tech-apex-apple-domain
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    name: devantler.tech
+    type: TXT
+    content: '"apple-domain=e9xblGFwUZq601pe"'
+    ttl: 3600
+    proxied: false
+---
+# `apple_business_verification`: Apple verifies the domain for Apple Business.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: devantler-tech-apex-apple-business-verification
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    name: devantler.tech
+    type: TXT
+    content: '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
+    ttl: 3600
+    proxied: false
+    comment: Apple Business identity verification

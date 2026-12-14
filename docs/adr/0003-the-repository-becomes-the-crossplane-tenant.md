@@ -34,8 +34,14 @@ manages the tokens.
      manages, and deletes the CNAME once it owns it. The apex also has the mail domain's MX and
      TXT records, so the apex CNAME is a `provider-cloudflare` `DNSRecord` managed resource,
      adopted like every other object (decision 4), and its external-dns ownership record is
-     never created. Until the provider has that kind, it stays in `dns.tf`. (Added on
-     2026-12-13, from the external-dns v0.24.0 planner's conflict rule.)
+     never created. (Added on 2026-12-13, from the external-dns v0.24.0 planner's conflict
+     rule.) The apex MX and TXT records are `DNSRecord` managed resources too. external-dns
+     names a record's ownership record by splitting the name at its first dot, so the apex's
+     would be `_externaldns.<type>-devantler.tech`, outside the zone, and external-dns can
+     never own an apex record. These apex `DNSRecord`s are not external-dns handovers. They
+     stay in `dns.tf` and only observe until the change that deletes OpenTofu (decision 5),
+     which comes after every handover. (Added on 2026-12-14, from the external-dns v0.24.0 TXT
+     name mapper.)
    - the zone, its settings and its bot management, as
      [`provider-cloudflare`](https://github.com/devantler-tech/provider-cloudflare) managed
      resources;
@@ -64,11 +70,13 @@ manages the tokens.
      2. Add the set's ownership record.
      3. Forget the ownership record.
 
-     The apex TXT records, for example, move together. Each apply runs only after the previous
-     one has finished, with no older apply queued or running. All three go through the guarded
-     `dns-apply` workflow. Its handover validator
-     admits only A, AAAA and CNAME records without underscores today. So the first handover of
-     an MX, TXT or underscore-named record widens it, and keeps its ownership checks.
+     The `_dmarc` TXT records, for example, move together. Each apply runs only after the
+     previous one has finished, with no older apply queued or running. All three go through the
+     guarded `dns-apply` workflow. Its handover validator admits A, AAAA, CNAME and TXT records,
+     underscore names included, and keeps its ownership checks. (Changed on 2026-12-14: it first
+     admitted only A, AAAA and CNAME records without underscores, and the example was the apex
+     TXT records. No apex record set moves to external-dns, see decision 2, and the only MX
+     record is at the apex.)
    - **Every other object** stays Observe-only in Crossplane until the change that deletes the
      OpenTofu apply workflows has merged, with no apply queued or running when it lands. Every
      apply is a manual dispatch from `main`, so once the workflows are gone from `main`, none

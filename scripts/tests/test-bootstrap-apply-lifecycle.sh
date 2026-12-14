@@ -14,19 +14,19 @@ for scenario in success apply-failed drift capture-failed publication-failed exi
   cp -R "$root/scripts" "$fixture/repo/"
   for file in main.tf variables.tf versions.tf providers.tf outputs.tf .terraform.lock.hcl; do cp "$root/$file" "$fixture/repo/"; done
   age-keygen -o "$fixture/identity" 2>/dev/null
-  age-keygen -y "$fixture/identity" > "$fixture/repo/.github/dns-recovery-recipient.txt"
-  printf '%s\n' '{"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","zone_name":"devantler.tech","dns_records":{},"r2_buckets":{"cloudflare-bootstrap-state":{"jurisdiction":"default","storage_class":"Standard"}},"r2_lifecycle_rules":{},"account_tokens":{}}' > "$fixture/configuration.json"
-  printf '%s\n' '{"version":4,"terraform_version":"1.12.6","lineage":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","serial":1,"outputs":{},"resources":[{"mode":"managed","type":"cloudflare_zone","name":"primary","instances":[{"attributes":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"devantler.tech","account":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}]}]}' > "$fixture/state.json"
-  printf '%s\n' 'SYNTHETIC_APPROVED_BINARY' > "$fixture/plan"
-  printf '%s\n' '{"resource_changes":[{"address":"cloudflare_zone.primary","mode":"managed","type":"cloudflare_zone","change":{"actions":["no-op"],"before":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"after":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}},{"address":"cloudflare_r2_bucket.buckets[\"cloudflare-bootstrap-state\"]","mode":"managed","type":"cloudflare_r2_bucket","change":{"actions":["create"],"before":null,"after":{"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"cloudflare-bootstrap-state","jurisdiction":"default","storage_class":"Standard"}}}]}' > "$fixture/plan.json"
+  age-keygen -y "$fixture/identity" >"$fixture/repo/.github/dns-recovery-recipient.txt"
+  printf '%s\n' '{"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","zone_name":"devantler.tech","dns_records":{},"r2_buckets":{"cloudflare-bootstrap-state":{"jurisdiction":"default","storage_class":"Standard"}},"r2_lifecycle_rules":{},"account_tokens":{}}' >"$fixture/configuration.json"
+  printf '%s\n' '{"version":4,"terraform_version":"1.12.6","lineage":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","serial":1,"outputs":{},"resources":[{"mode":"managed","type":"cloudflare_zone","name":"primary","instances":[{"attributes":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"devantler.tech","account":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}]}]}' >"$fixture/state.json"
+  printf '%s\n' 'SYNTHETIC_APPROVED_BINARY' >"$fixture/plan"
+  printf '%s\n' '{"resource_changes":[{"address":"cloudflare_zone.primary","mode":"managed","type":"cloudflare_zone","change":{"actions":["no-op"],"before":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"after":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}},{"address":"cloudflare_r2_bucket.buckets[\"cloudflare-bootstrap-state\"]","mode":"managed","type":"cloudflare_r2_bucket","change":{"actions":["create"],"before":null,"after":{"account_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"cloudflare-bootstrap-state","jurisdiction":"default","storage_class":"Standard"}}}]}' >"$fixture/plan.json"
   bash "$root/scripts/prepare-state-recovery-package.sh" "$fixture/repo" "$fixture/state.json" "$fixture/configuration.json" "$fixture/repo/recovery/state" 1111111111111111111111111111111111111111 123456789 2026-11-02T00:00:00Z >/dev/null
   # Bind this disposable scenario's native state and plan bytes to its fixture.
   hash() { shasum -a 256 "$1" | awk '{print $1}'; }
   # Supply base64 fixture DATA to the driver, never an actual provider credential.
-  encode() { base64 < "$1" | tr -d '\n'; }
-  jq -n --arg manifest "$(hash "$fixture/repo/recovery/state/manifest.json")" --arg binary "$(hash "$fixture/plan")" --arg json "$(hash "$fixture/plan.json")" '{schemaVersion:1,kind:"cloudflare-state-bootstrap-plan",sourceCommit:"1111111111111111111111111111111111111111",sourceRun:123456789,stateManifestSha256:$manifest,binaryPlaintextSha256:$binary,jsonPlaintextSha256:$json,resourceCreates:1,resourceUpdates:0,resourceDeletes:0}' > "$fixture/repo/.github/bootstrap-plan-approval.json"
-  jq -n --arg state "$(encode "$fixture/state.json")" --arg configuration "$(encode "$fixture/configuration.json")" --arg plan "$(encode "$fixture/plan")" --arg planJson "$(encode "$fixture/plan.json")" '{state:$state,configuration:$configuration,plan:$plan,planJson:$planJson}' > "$fixture/input.json"
-  cat > "$fixture/bin/tofu" <<'TOFU'
+  encode() { base64 <"$1" | tr -d '\n'; }
+  jq -n --arg manifest "$(hash "$fixture/repo/recovery/state/manifest.json")" --arg binary "$(hash "$fixture/plan")" --arg json "$(hash "$fixture/plan.json")" '{schemaVersion:1,kind:"cloudflare-state-bootstrap-plan",sourceCommit:"1111111111111111111111111111111111111111",sourceRun:123456789,stateManifestSha256:$manifest,binaryPlaintextSha256:$binary,jsonPlaintextSha256:$json,resourceCreates:1,resourceUpdates:0,resourceDeletes:0}' >"$fixture/repo/.github/bootstrap-plan-approval.json"
+  jq -n --arg state "$(encode "$fixture/state.json")" --arg configuration "$(encode "$fixture/configuration.json")" --arg plan "$(encode "$fixture/plan")" --arg planJson "$(encode "$fixture/plan.json")" '{state:$state,configuration:$configuration,plan:$plan,planJson:$planJson}' >"$fixture/input.json"
+  cat >"$fixture/bin/tofu" <<'TOFU'
 #!/usr/bin/env bash
 set -euo pipefail
 test -z "${GH_TOKEN+x}" && test -z "${GITHUB_TOKEN+x}"
@@ -51,7 +51,7 @@ case "$1" in
   *) exit 1 ;;
 esac
 TOFU
-  cat > "$fixture/bin/curl" <<'CURL'
+  cat >"$fixture/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
 cat >/dev/null
@@ -62,7 +62,7 @@ for argument in "$@"; do
 done
 if [[ $SCENARIO == existing-bucket ]]; then printf '%s\n' '{"success":true,"result":{}}' > "$output"; printf 200; else printf '%s\n' '{"success":false,"result":null,"errors":[{"code":10006}]}' > "$output"; printf 404; fi
 CURL
-  cat > "$fixture/repo/scripts/publish-bootstrap-state.sh" <<'PUBLISH'
+  cat >"$fixture/repo/scripts/publish-bootstrap-state.sh" <<'PUBLISH'
 #!/usr/bin/env bash
 set -euo pipefail
 test -z "${CLOUDFLARE_API_TOKEN+x}" && test -z "${CLOUDFLARE_BOOTSTRAP_APPROVED_DATA+x}"
@@ -82,7 +82,7 @@ PUBLISH
     GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1 RUNNER_ENVIRONMENT=github-hosted \
     GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/state-bootstrap-apply.yaml@refs/heads/main GITHUB_RUN_ID=123456789 GITHUB_SHA=1111111111111111111111111111111111111111 \
     BOOTSTRAP_MODE=apply CONFIRMATION=APPLY_STATE_BOOTSTRAP CUSTODY_RUN=987654321 GH_TOKEN=SYNTHETIC_GITHUB_TOKEN CLOUDFLARE_API_TOKEN=SYNTHETIC_PROVIDER_TOKEN CLOUDFLARE_BOOTSTRAP_APPROVED_DATA="$(cat "$fixture/input.json")" OUTPUT_DIR="$fixture/output" \
-    bash "$fixture/repo/scripts/apply-state-bootstrap.sh" "$fixture/repo" > "$fixture/stdout" 2> "$fixture/stderr" || result=$?
+    bash "$fixture/repo/scripts/apply-state-bootstrap.sh" "$fixture/repo" >"$fixture/stdout" 2>"$fixture/stderr" || result=$?
   if [[ $scenario == success ]]; then
     test "$result" == 0
     grep -q 'mode=apply provider_writes=1 custody=VERIFIED convergence=VERIFIED' "$fixture/stdout"

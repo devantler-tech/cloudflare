@@ -15,8 +15,9 @@ case $mode in
     [[ $# == 4 ]] || refuse "published checks require both expected documents"
     for file in "$3" "$4"; do
       [[ -f $file && -s $file && ! -L $file ]] || refuse "missing expected document"
-      [[ $(wc -c < "$file") -le 32768 ]] || refuse "oversized expected document"
-    done ;;
+      [[ $(wc -c <"$file") -le 32768 ]] || refuse "oversized expected document"
+    done
+    ;;
   retired) [[ $# == 2 ]] || refuse "retired checks only need the issuer" ;;
   *) refuse "invalid check mode" ;;
 esac
@@ -37,7 +38,7 @@ check_path() {
   status=${receipt%% *}
   if [[ $mode == retired ]]; then
     case $status in
-      403|404|410) return 0 ;;
+      403 | 404 | 410) return 0 ;;
       *) refuse "could not confirm public removal for $key" ;;
     esac
   fi
