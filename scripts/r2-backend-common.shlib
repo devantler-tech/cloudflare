@@ -90,17 +90,18 @@ backend_configuration() {
 # and no object expiration, and at most the platform recovery bucket in the
 # default jurisdiction, Standard class, with no lock, location hint or
 # lifecycle rule. The dedicated witness bucket follows those same storage
-# settings and is retained with its development URL disabled.
+# settings and is retained with its development URL disabled. The rehearsal
+# control bucket uses the unlocked Standard settings in the EU jurisdiction.
 reviewed_buckets() {
   jq -e '
     . as $c
-    | def unlocked_standard($name):
+    | def unlocked_standard($name; $jurisdiction):
         ($c.r2_buckets[$name] |
-          .jurisdiction=="default" and (.storage_class//"Standard")=="Standard" and .location==null
+          .jurisdiction==$jurisdiction and (.storage_class//"Standard")=="Standard" and .location==null
           and .retention_lock_days==null and (.account_removal_journal//false)==false)
         and $c.r2_lifecycle_rules[$name]==null;
     ($c.r2_buckets|keys) as $buckets
-    | ($buckets-["cloudflare-bootstrap-state","platform-recovery","world-at-ruin-witness-discovery"]) as $journals
+    | ($buckets-["cloudflare-bootstrap-state","platform-recovery","portal-rehearsal-control","world-at-ruin-witness-discovery"]) as $journals
     | ($c.r2_buckets|has("cloudflare-bootstrap-state"))
     and all($c.r2_buckets[]; .witness_discovery_public==null or .witness_discovery_public==false)
     and ($journals|length)<=1
@@ -109,8 +110,10 @@ reviewed_buckets() {
       and ($c.r2_buckets[$name]|.jurisdiction=="eu" and .account_removal_journal==true and .retention_lock_days==30)
       and ($c.r2_lifecycle_rules[$name]|
         .==null or (type=="array" and all(.[]; .enabled==false or .delete_objects_after_days==null))))
-    and (($c.r2_buckets|has("platform-recovery")|not) or unlocked_standard("platform-recovery"))
-    and (($c.r2_buckets|has("world-at-ruin-witness-discovery")|not) or unlocked_standard("world-at-ruin-witness-discovery"))
+    and (($c.r2_buckets|has("platform-recovery")|not) or unlocked_standard("platform-recovery"; "default"))
+    and (($c.r2_buckets|has("portal-rehearsal-control")|not) or
+      (($journals|length)==1 and unlocked_standard("portal-rehearsal-control"; "eu")))
+    and (($c.r2_buckets|has("world-at-ruin-witness-discovery")|not) or unlocked_standard("world-at-ruin-witness-discovery"; "default"))
   ' "$1" >/dev/null 2>&1
 }
 # The live DNS workflow and the reviewed bucket additions may read a retained

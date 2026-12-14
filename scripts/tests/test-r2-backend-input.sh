@@ -106,6 +106,22 @@ reject_derivation journal fixture-second-journal portal-journal 'a second journa
 reject_derivation recovery platform-recovery platform-recovery 'a second platform recovery bucket'
 reject_derivation journal-and-recovery fixture-second-journal portal-journal 'a second journal beside recovery'
 reject_derivation recovery-eu fixture-portal-journal portal-journal 'an addition beside a misshapen recovery bucket'
+reject_derivation recovery portal-rehearsal-control portal-rehearsal-control 'a rehearsal control bucket without a journal'
+reject_derivation journal portal-rehearsal-control portal-journal 'the fixed control name used as a journal'
+portal_journal_configuration "$scratch/journal" "$scratch/journal.json" portal-rehearsal-control portal-rehearsal-control \
+  >"$scratch/journal-then-control.json"
+jq -e --slurpfile retained "$scratch/journal.json" '
+  .r2_buckets["portal-rehearsal-control"] == {jurisdiction:"eu",storage_class:"Standard"}
+  and del(.r2_buckets["portal-rehearsal-control"]) == $retained[0]
+' "$scratch/journal-then-control.json" >/dev/null
+for filter in '.r2_buckets["portal-rehearsal-control"].jurisdiction = "default"' \
+  '.r2_buckets["portal-rehearsal-control"].retention_lock_days = 90' \
+  'del(.r2_buckets["fixture-portal-journal"])'; do
+  if jq "$filter" "$scratch/journal-then-control.json" | reviewed_buckets /dev/stdin; then
+    printf 'FAIL: retained configuration admitted an invalid rehearsal control bucket\n' >&2
+    exit 1
+  fi
+done
 
 jq '.account_tokens.fictional={}' "$scratch/journal.json" >"$scratch/tampered-journal.json"
 if backend_live_configuration "$scratch/journal" "$scratch/tampered-journal.json"; then

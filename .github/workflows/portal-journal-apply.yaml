@@ -9,6 +9,7 @@ name: Provision the protected portal journal
         type: choice
         options:
           - portal-journal
+          - portal-rehearsal-control
           - platform-recovery
           - witness-discovery
       custody_run:
