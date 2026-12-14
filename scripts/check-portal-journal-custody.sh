@@ -18,8 +18,8 @@ trap finish EXIT
   ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/portal-journal-custody.yaml@refs/heads/main &&
   ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ ]] || exit 2
 root=$1
-# shellcheck source=scripts/portal-journal-apply-common.sh
-source "$root/scripts/portal-journal-apply-common.sh"
+# shellcheck source=scripts/portal-journal-apply-common.shlib
+source "$root/scripts/portal-journal-apply-common.shlib"
 
 stage=source
 [[ -n ${GH_TOKEN:-} && -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* &&

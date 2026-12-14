@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
-# shellcheck source=scripts/portal-journal-plan-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-plan-common.sh"
+# shellcheck shell=bash
+# shellcheck source=scripts/portal-journal-plan-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-plan-common.shlib"
 
 # Accept a successful prerequisite dispatch from this exact protected source.
 portal_journal_workflow_run() {
@@ -20,6 +20,14 @@ portal_journal_workflow_run() {
 
 portal_journal_plan_run() {
   portal_journal_workflow_run "$@" .github/workflows/portal-journal-plan.yaml
+}
+
+# Called after the prerequisite run and its protected source have been checked.
+portal_journal_download_custody() {
+  local root=$1 directory=$2 source=$3 run=$4
+  gh run download "$run" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
+    --dir "$directory" >/dev/null 2>&1 || return 1
+  portal_journal_custody_receipt "$root" "$directory" "$source" "$run"
 }
 
 # Verify the successful custody workflow's independent artifact readback,
@@ -98,7 +106,7 @@ portal_journal_live_protection() {
   fi
   if [[ $profile == witness-discovery ]]; then
     [[ $bucket == "$(bucket_profile_name "$profile")" && -f $domain && ! -L $domain &&
-      $(wc -c <"$domain") -le 32768 ]] || return 1
+    $(wc -c <"$domain") -le 32768 ]] || return 1
     state_unique_json "$domain" || return 1
     jq -e '.success==true and (.errors==null or .errors==[]) and .result.enabled==false' \
       "$domain" >/dev/null 2>&1 || return 1

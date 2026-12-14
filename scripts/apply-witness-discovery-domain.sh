@@ -5,10 +5,13 @@ set -euo pipefail
 umask 077
 
 stage=dispatch
-stop() { printf 'WITNESS_DISCOVERY_DOMAIN=UNVERIFIED stage=%s\n' "$stage" >&2; exit 1; }
+stop() {
+  printf 'WITNESS_DISCOVERY_DOMAIN=UNVERIFIED stage=%s\n' "$stage" >&2
+  exit 1
+}
 phase=${1:-}
 case $phase in
-  checkpoint|publish|retire) [[ ${CONFIRMATION:-} == RUN_WITNESS_DISCOVERY ]] || stop ;;
+  checkpoint | publish | retire) [[ ${CONFIRMATION:-} == RUN_WITNESS_DISCOVERY ]] || stop ;;
   recover) [[ ${CONFIRMATION:-} == RECOVER_WITNESS_DISCOVERY ]] || stop ;;
   *) stop ;;
 esac
@@ -22,12 +25,12 @@ esac
   ${OUTPUT_DIR:-} == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/portal-journal-apply-common.sh
-source "$root/scripts/portal-journal-apply-common.sh"
+# shellcheck source=scripts/portal-journal-apply-common.shlib
+source "$root/scripts/portal-journal-apply-common.shlib"
 # shellcheck source=scripts/r2-protected-backend.sh
 source "$root/scripts/r2-protected-backend.sh"
-# shellcheck source=scripts/witness-discovery-configuration.sh
-source "$root/scripts/witness-discovery-configuration.sh"
+# shellcheck source=scripts/witness-discovery-configuration.shlib
+source "$root/scripts/witness-discovery-configuration.shlib"
 
 stage=configuration
 configuration=${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-}
@@ -44,11 +47,11 @@ unset GH_HOST GH_ENTERPRISE_HOST GH_ENTERPRISE_TOKEN GH_DEBUG GH_FORCE_TTY
 export GH_CONFIG_DIR="$scratch/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_PAGER=cat
 
 private="$scratch/private.json"
-printf '%s' "$configuration" | backend_configuration_input > "$private" || stop
+printf '%s' "$configuration" | backend_configuration_input >"$private" || stop
 unset configuration
 backend_live_configuration "$root" "$private" || stop
 desired="$scratch/work/production.auto.tfvars.json"
-witness_trial_configuration retire "$private" > "$desired" || stop
+witness_trial_configuration retire "$private" >"$desired" || stop
 account=$(jq -er .account_id "$private") || stop
 account_digest=$(printf '%s' "$account" | shasum -a 256) || stop
 account_digest=${account_digest%% *}
@@ -72,12 +75,10 @@ source_is_current() {
 stage=custody
 [[ $(git -C "$root" rev-parse HEAD) == "$GITHUB_SHA" ]] || stop
 source_is_current || stop
-github_api "actions/runs/$CUSTODY_RUN_ID" > "$scratch/custody-run.json" || stop
+github_api "actions/runs/$CUSTODY_RUN_ID" >"$scratch/custody-run.json" || stop
 portal_journal_workflow_run "$scratch/custody-run.json" "$GITHUB_SHA" "$CUSTODY_RUN_ID" "$GITHUB_RUN_ID" \
   .github/workflows/portal-journal-custody.yaml || stop
-gh run download "$CUSTODY_RUN_ID" --repo devantler-tech/cloudflare --name encrypted-portal-journal-custody \
-  --dir "$scratch/custody" >/dev/null 2>&1 || stop
-portal_journal_custody_receipt "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
+portal_journal_download_custody "$root" "$scratch/custody" "$GITHUB_SHA" "$CUSTODY_RUN_ID" || stop
 
 stage=receipt
 trial_run=$GITHUB_RUN_ID
@@ -87,7 +88,7 @@ issuer=${WITNESS_ISSUER:-}
 if [[ $phase == recover ]]; then
   trial_run=${WITNESS_RECOVERY_RUN:-}
   [[ $trial_run =~ ^[1-9][0-9]{5,15}$ && $trial_run != "$GITHUB_RUN_ID" ]] || stop
-  github_api "actions/runs/$trial_run" > "$scratch/trial-run.json" || stop
+  github_api "actions/runs/$trial_run" >"$scratch/trial-run.json" || stop
   state_unique_json "$scratch/trial-run.json" || stop
   trial_source=$(jq -er --arg run "$trial_run" '
     select((.id|tostring)==$run and .repository.full_name=="devantler-tech/cloudflare" and
@@ -107,7 +108,7 @@ if [[ $phase == recover ]]; then
 fi
 
 if [[ $phase != checkpoint ]]; then
-  [[ -f $receipt && ! -L $receipt && $(wc -c < "$receipt") -le 8192 ]] || stop
+  [[ -f $receipt && ! -L $receipt && $(wc -c <"$receipt") -le 8192 ]] || stop
   state_unique_json "$receipt" || stop
   jq -e --arg state "$retained_sha" --arg run "$trial_run" --arg source "$trial_source" --arg account "$account_digest" '
     keys==["accountSha256","fingerprint","issuer","kind","retainedStateSha256","schemaVersion","serial","sourceCommit","sourceRun"]
@@ -126,7 +127,7 @@ if [[ $phase == recover ]]; then
   # provider request fails after the prior trial receipt is authenticated.
   jq -nce --arg issuer "$issuer" --arg run "$trial_run" --arg account "$account_digest" '
     {issuer:$issuer,stamp:($run+".1"),accountSha256:$account}
-  ' > "$OUTPUT_DIR/recovery-context.json" || stop
+  ' >"$OUTPUT_DIR/recovery-context.json" || stop
 fi
 
 permission='object-read-write'
@@ -186,7 +187,7 @@ if [[ $phase == checkpoint ]]; then
     --arg source "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" '
       {kind:"cloudflare-witness-checkpoint",schemaVersion:1,sourceCommit:$source,sourceRun:$run,
        issuer:$issuer,retainedStateSha256:$retained,serial:$state.serial,fingerprint:$state.fingerprint,accountSha256:$account}
-    ' > "$OUTPUT_DIR/witness-checkpoint.json" || stop
+    ' >"$OUTPUT_DIR/witness-checkpoint.json" || stop
   printf '%s\n' 'WITNESS_DISCOVERY_DOMAIN=CHECKPOINTED'
   exit 0
 fi
@@ -199,7 +200,7 @@ else
   operation=retire
   target=private
 fi
-witness_trial_configuration "$operation" "$private" > "$desired" || stop
+witness_trial_configuration "$operation" "$private" >"$desired" || stop
 
 apply_rc=0
 if [[ $operation == retire && $stored == private && $live == public ]]; then
@@ -220,8 +221,8 @@ if [[ $operation == retire && $stored == private && $live == public ]]; then
 elif [[ $stored != "$target" ]]; then
   stage=plan
   tf provider plan -input=false -lock-timeout=0s -no-color -out=witness.tfplan >/dev/null 2>&1 || stop
-  tf state show -json witness.tfplan > "$scratch/plan.json" 2>/dev/null || stop
-  [[ $(wc -c < "$scratch/plan.json") -le 16777216 ]] || stop
+  tf state show -json witness.tfplan >"$scratch/plan.json" 2>/dev/null || stop
+  [[ $(wc -c <"$scratch/plan.json") -le 16777216 ]] || stop
   state_unique_json "$scratch/plan.json" || stop
   jq -se --arg account "$account" --arg operation "$operation" \
     -f "$root/scripts/check-witness-discovery-plan.jq" "$scratch/plan.json" >/dev/null 2>&1 || stop

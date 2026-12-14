@@ -22,17 +22,14 @@ cleanup() {
 }
 trap cleanup EXIT
 stop() { exit 2; }
-[[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
-  ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler &&
-  ${GITHUB_RUN_ATTEMPT:-} == 1 && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ &&
-  ${CONFIRMATION:-} == EXPORT_BOOTSTRAP_INVENTORY ]] || stop
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$root/scripts/state-recovery-common.shlib"
+state_dispatch_valid && [[ ${CONFIRMATION:-} == EXPORT_BOOTSTRAP_INVENTORY ]] || stop
 stage=recipient
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
   -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop
-IFS= read -r recipient < "$RECIPIENT_FILE" || stop
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/state-recovery-common.sh
-source "$root/scripts/state-recovery-common.sh"
+IFS= read -r recipient <"$RECIPIENT_FILE" || stop
 recovery_recipient_valid "$recipient" || stop
 cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop
 stage=credential
@@ -48,7 +45,7 @@ printf 'recipient validation\n' | age -r "$recipient" -o "$scratch/probe.age" 2>
 # remaining reads succeed. It retains its own source and account bindings.
 stage='dns-export'
 CONFIRMATION=EXPORT_ENCRYPTED_DNS CLOUDFLARE_API_TOKEN="$provider_token" \
-  OUTPUT_DIR="$scratch/dns" bash "$root/scripts/export-dns-snapshot.sh" > "$scratch/dns.log" 2>&1 || stop
+  OUTPUT_DIR="$scratch/dns" bash "$root/scripts/export-dns-snapshot.sh" >"$scratch/dns.log" 2>&1 || stop
 
 # Fixed provider origin, GET only, no redirects/proxies/retries or credential argv.
 read_cloudflare() {
@@ -81,23 +78,16 @@ read_cloudflare() {
   cat "$scratch/http-response"
 }
 stage='zone-binding'
-read_cloudflare 'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50' > "$scratch/zone.json" || stop
-account_id=$(jq -er '
-  if .success == true and (.result|type) == "array" and (.result|length) == 1 and
-    .result_info.total_count == 1 and .result_info.total_pages == 1 and
-    .result[0].name == "devantler.tech" and .result[0].status == "active" and
-    (.result[0].id|type == "string" and test("^[a-f0-9]{32}$")) and
-    (.result[0].account.id|type == "string" and test("^[a-f0-9]{32}$"))
-  then .result[0].account.id else error("binding unavailable") end
-' "$scratch/zone.json" 2>/dev/null) || stop
+read_cloudflare 'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50' >"$scratch/zone.json" || stop
+account_id=$(state_zone_binding "$scratch/zone.json" | jq -er .account.id) || stop
 base="https://api.cloudflare.com/client/v4/accounts/$account_id"
 stage='token-verification'
-read_cloudflare "$base/tokens/verify" > "$scratch/verify.json" || stop
+read_cloudflare "$base/tokens/verify" >"$scratch/verify.json" || stop
 token_id=$(jq -er 'if .success == true and .result.status == "active" and
   (.result.id|type == "string" and test("^[a-f0-9]{32}$"))
   then .result.id else error("token unavailable") end' "$scratch/verify.json" 2>/dev/null) || stop
 stage='token-policy'
-read_cloudflare "$base/tokens/$token_id" > "$scratch/current-token.json" || stop
+read_cloudflare "$base/tokens/$token_id" >"$scratch/current-token.json" || stop
 jq -e --arg id "$token_id" '.success == true and .result.id == $id and .result.status == "active" and
   (.result.policies|type == "array" and length > 0) and
   all(.result.policies[]; (.id|type == "string") and (.effect == "allow" or .effect == "deny") and
@@ -110,7 +100,7 @@ jq -e --arg id "$token_id" '.success == true and .result.id == $id and .result.s
 page=1 pages=1 total=0
 stage='token-list'
 while ((page <= pages)); do
-  read_cloudflare "$base/tokens?per_page=50&page=$page&include_expired=true" > "$scratch/token-$page.json" || stop
+  read_cloudflare "$base/tokens?per_page=50&page=$page&include_expired=true" >"$scratch/token-$page.json" || stop
   jq -e --argjson page "$page" '.success == true and (.result|type) == "array" and
     .result_info.page == $page and .result_info.per_page == 50 and
     (.result_info.total_count|type == "number") and
@@ -123,13 +113,13 @@ while ((page <= pages)); do
   ' "$scratch/token-$page.json" >/dev/null 2>&1 || stop
   if ((page == 1)); then
     total=$(jq -r .result_info.total_count "$scratch/token-$page.json")
-    pages=$(((total+49)/50))
+    pages=$(((total + 49) / 50))
   else
     jq -e --argjson total "$total" '.result_info.total_count == $total' "$scratch/token-$page.json" >/dev/null 2>&1 || stop
   fi
-  page=$((page+1))
+  page=$((page + 1))
 done
-jq -s '[.[].result[]]' "$scratch"/token-*.json > "$scratch/tokens.json" 2>/dev/null || stop
+jq -s '[.[].result[]]' "$scratch"/token-*.json >"$scratch/tokens.json" 2>/dev/null || stop
 jq -e --arg id "$token_id" --argjson total "$total" 'length == $total and
   ([.[].id]|unique|length) == $total and ([.[]|select(.id == $id)]|length) == 1
 ' "$scratch/tokens.json" >/dev/null 2>&1 || stop
@@ -139,12 +129,12 @@ for jurisdiction in default eu us; do
   cursor='' seen=() count=0 expected=-1 page=0
   while :; do
     stage='bucket-list'
-    page=$((page+1))
+    page=$((page + 1))
     ((page <= 100)) || stop
     url="$base/r2/buckets?per_page=1000"
     [[ -z "$cursor" ]] || url+="&cursor=$(jq -nr --arg cursor "$cursor" '$cursor|@uri')"
     response="$scratch/buckets-$jurisdiction-$page.json"
-    read_cloudflare "$url" "$jurisdiction" > "$response" || stop
+    read_cloudflare "$url" "$jurisdiction" >"$response" || stop
     failure='bucket-shape'
     bucket_failure=$(jq -r --arg jurisdiction "$jurisdiction" '
       # R2 may omit or clamp this optional hint. Completeness comes from
@@ -170,11 +160,14 @@ for jurisdiction in default eu us; do
         (.result_info.cursor|type != "string" or length > 2048) then "bucket-cursor"
       else "none" end
     ' "$response" 2>/dev/null) || stop
-    [[ $bucket_failure == none ]] || { failure=$bucket_failure; stop; }
+    [[ $bucket_failure == none ]] || {
+      failure=$bucket_failure
+      stop
+    }
     failure=validation
     current_total=$(jq -r .result_info.total_count "$response")
     if ((expected == -1)); then expected=$current_total; else [[ $current_total == "$expected" ]] || stop; fi
-    count=$((count+$(jq '.result.buckets|length' "$response")))
+    count=$((count + $(jq '.result.buckets|length' "$response")))
     ((count <= expected)) || stop
     cursor=$(jq -r '.result_info.cursor // ""' "$response")
     [[ -n "$cursor" ]] || break
@@ -182,22 +175,22 @@ for jurisdiction in default eu us; do
     seen+=("$cursor")
   done
   ((count == expected)) || stop
-  jq -s '[.[].result.buckets[]]' "$scratch"/buckets-"$jurisdiction"-*.json > "$scratch/list-$jurisdiction.json" 2>/dev/null || stop
+  jq -s '[.[].result.buckets[]]' "$scratch"/buckets-"$jurisdiction"-*.json >"$scratch/list-$jurisdiction.json" 2>/dev/null || stop
   jq -e '([.[].name]|length) == ([.[].name]|unique|length)' "$scratch/list-$jurisdiction.json" >/dev/null 2>&1 || stop
-  jq -r '.[].name' "$scratch/list-$jurisdiction.json" > "$scratch/bucket-names" 2>/dev/null || stop
+  jq -r '.[].name' "$scratch/list-$jurisdiction.json" >"$scratch/bucket-names" 2>/dev/null || stop
   while IFS= read -r bucket; do
     stage='bucket-metadata'
     jq -e --arg name "$bucket" '[.[] | select(.name == $name)] |
       if length == 1 then .[0] else error("ambiguous list observation") end
-    ' "$scratch/list-$jurisdiction.json" > "$scratch/list-observation.json" 2>/dev/null || stop
-    read_cloudflare "$base/r2/buckets/$bucket" "$jurisdiction" > "$scratch/metadata.json" || stop
+    ' "$scratch/list-$jurisdiction.json" >"$scratch/list-observation.json" 2>/dev/null || stop
+    read_cloudflare "$base/r2/buckets/$bucket" "$jurisdiction" >"$scratch/metadata.json" || stop
     jq -e --arg name "$bucket" --arg jurisdiction "$jurisdiction" '.success == true and
       .result.name == $name and (.result.jurisdiction == null or .result.jurisdiction == $jurisdiction) and
       (.result.location == null or (.result.location|type == "string")) and
       (.result.storage_class == null or .result.storage_class == "Standard" or .result.storage_class == "InfrequentAccess")
     ' "$scratch/metadata.json" >/dev/null 2>&1 || stop
     stage='bucket-lifecycle'
-    read_cloudflare "$base/r2/buckets/$bucket/lifecycle" "$jurisdiction" > "$scratch/lifecycle.json" || stop
+    read_cloudflare "$base/r2/buckets/$bucket/lifecycle" "$jurisdiction" >"$scratch/lifecycle.json" || stop
     lifecycle_failure=$(jq -r '
       # The API may omit rules. Preserve that observation without inventing
       # an empty configured rule list; an explicitly malformed list is refused.
@@ -214,17 +207,20 @@ for jurisdiction in default eu us; do
         ([(.result.rules // [])[].id]|unique|length) then "lifecycle-rule-duplicate"
       else "none" end
     ' "$scratch/lifecycle.json" 2>/dev/null) || stop
-    [[ $lifecycle_failure == none ]] || { failure=$lifecycle_failure; stop; }
+    [[ $lifecycle_failure == none ]] || {
+      failure=$lifecycle_failure
+      stop
+    }
     jq -n --arg jurisdiction "$jurisdiction" --slurpfile listed "$scratch/list-observation.json" \
       --slurpfile metadata "$scratch/metadata.json" --slurpfile lifecycle "$scratch/lifecycle.json" \
-      '{requested_jurisdiction:$jurisdiction,list_observation:$listed[0],metadata:$metadata[0].result,lifecycle:$lifecycle[0].result}' > "$scratch/buckets/$jurisdiction-$bucket.json" 2>/dev/null || stop
-  done < "$scratch/bucket-names"
+      '{requested_jurisdiction:$jurisdiction,list_observation:$listed[0],metadata:$metadata[0].result,lifecycle:$lifecycle[0].result}' >"$scratch/buckets/$jurisdiction-$bucket.json" 2>/dev/null || stop
+  done <"$scratch/bucket-names"
 done
 unset provider_token
 stage=encryption
 shopt -s nullglob
 bucket_files=("$scratch/buckets/"*.json)
-if ((${#bucket_files[@]})); then jq -s . "${bucket_files[@]}" > "$scratch/buckets.json" 2>/dev/null || stop; else printf '[]\n' > "$scratch/buckets.json"; fi
+if ((${#bucket_files[@]})); then jq -s . "${bucket_files[@]}" >"$scratch/buckets.json" 2>/dev/null || stop; else printf '[]\n' >"$scratch/buckets.json"; fi
 dns_digest=$(shasum -a 256 "$scratch/dns/dns-snapshot.json.age")
 jq -n --arg revision "$GITHUB_SHA" --arg account "$account_id" --arg captured "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   --arg dns_digest "${dns_digest%% *}" --slurpfile current "$scratch/current-token.json" \
@@ -232,7 +228,7 @@ jq -n --arg revision "$GITHUB_SHA" --arg account "$account_id" --arg captured "$
   {schema:1,source_revision:$revision,captured_at:$captured,account_id:$account,dns_ciphertext_sha256:$dns_digest,
    token_inventory:{coverage:"credential-visible-only",current:$current[0].result,tokens:$tokens[0]},
    bucket_jurisdictions:["default","eu","us"],buckets:$buckets[0],migration_readiness:"UNVERIFIED"}
-' > "$scratch/inventory.json" 2>/dev/null || stop
+' >"$scratch/inventory.json" 2>/dev/null || stop
 age -r "$recipient" -o "$scratch/inventory.age" "$scratch/inventory.json" 2>/dev/null || stop
 stage=publication
 mkdir -m 700 "$OUTPUT_DIR" || stop

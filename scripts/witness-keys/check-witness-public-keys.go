@@ -2,7 +2,7 @@
 package main
 
 import (
-	"crypto/elliptic"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
@@ -38,20 +38,28 @@ func (key publicKey) valid() bool {
 	strict := base64.RawURLEncoding.Strict()
 	switch key.Type {
 	case "EC":
-		var curve elliptic.Curve
+		var curve ecdh.Curve
+		var size int
 		switch key.Curve {
 		case "P-256":
-			curve = elliptic.P256()
+			curve, size = ecdh.P256(), 32
 		case "P-384":
-			curve = elliptic.P384()
+			curve, size = ecdh.P384(), 48
 		default:
 			return false
 		}
-		size := curve.Params().BitSize / 8
 		x, xErr := strict.DecodeString(key.X)
 		y, yErr := strict.DecodeString(key.Y)
-		return xErr == nil && yErr == nil && len(x) == size && len(y) == size &&
-			curve.IsOnCurve(new(big.Int).SetBytes(x), new(big.Int).SetBytes(y))
+		if xErr != nil || yErr != nil || len(x) != size || len(y) != size {
+			return false
+		}
+		// SEC 1 encodes uncompressed points as 0x04 followed by x and y.
+		point := make([]byte, 1, 1+2*size)
+		point[0] = 0x04
+		point = append(point, x...)
+		point = append(point, y...)
+		_, err := curve.NewPublicKey(point)
+		return err == nil
 	case "RSA":
 		raw, err := strict.DecodeString(key.N)
 		if err != nil || len(raw) == 0 || raw[0] == 0 || key.E != "AQAB" {

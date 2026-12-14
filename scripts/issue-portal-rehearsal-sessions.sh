@@ -7,16 +7,19 @@ github_token=${GH_TOKEN:-}
 provider_token=${CLOUDFLARE_API_TOKEN:-}
 journal_bucket=${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:-}
 unset GH_TOKEN CLOUDFLARE_API_TOKEN CLOUDFLARE_PORTAL_JOURNAL_BUCKET
-fail() { printf 'PORTAL_REHEARSAL_ISSUER=UNVERIFIED stage=%s\n' "$1" >&2; exit 2; }
+fail() {
+  printf 'PORTAL_REHEARSAL_ISSUER=UNVERIFIED stage=%s\n' "$1" >&2
+  exit 2
+}
 
-# shellcheck source=scripts/portal-rehearsal-session-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-rehearsal-session-common.sh"
+# shellcheck source=scripts/portal-rehearsal-session-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-rehearsal-session-common.shlib"
 
-[[ $# == 1 && ( $1 == admit || $1 == issue ) ]] || fail command
+[[ $# == 1 && ($1 == admit || $1 == issue) ]] || fail command
 mode=$1
 rehearsal_dispatch || fail dispatch
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && ${RUNNER_TEMP:-} == /* &&
-  -d $RUNNER_TEMP && ! -L $RUNNER_TEMP ]] || fail source
+-d $RUNNER_TEMP && ! -L $RUNNER_TEMP ]] || fail source
 unset CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR
 [[ ${#github_token} -ge 20 && ${#github_token} -le 1024 &&
   $github_token =~ ^[A-Za-z0-9_]+$ ]] || fail github-authorization
@@ -51,7 +54,7 @@ if [[ $mode == admit ]]; then
     .commit.verification.reason=="valid"' "$scratch/commit.json" >/dev/null 2>&1 || fail platform-signature
 
   count=''
-  for ((attempt=0; attempt<12; attempt++)); do
+  for ((attempt = 0; attempt < 12; attempt++)); do
     github_read "$platform_api/actions/runs/$PLATFORM_RUN/artifacts?per_page=2&name=$request_name" \
       "$scratch/artifacts.json" || fail artifact-list
     state_unique_json "$scratch/artifacts.json" || fail artifact-list
@@ -63,7 +66,7 @@ if [[ $mode == admit ]]; then
   done
   [[ $count == 1 ]] || fail artifact-count
   artifact=$(jq -er --arg name "$request_name" --arg head "$platform_head" \
-      --arg run "$PLATFORM_RUN" --argjson repo "$rehearsal_platform_repo_id" '
+    --arg run "$PLATFORM_RUN" --argjson repo "$rehearsal_platform_repo_id" '
       .artifacts[0] | select(.name==$name and .expired==false and
         (.size_in_bytes|type=="number" and floor==. and .>0 and .<=32768) and
         (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$head and
@@ -102,7 +105,10 @@ if [[ $mode == admit ]]; then
     fail authorization
   recipient=$(jq -er .recipient "$scratch/authorization.json")
   printf 'recipient check\n' | age -r "$recipient" -o "$scratch/recipient.age" 2>/dev/null || fail recipient
-  (set -o noclobber; cat "$scratch/authorization.json" >"$authorization") || fail authorization-output
+  (
+    set -o noclobber
+    cat "$scratch/authorization.json" >"$authorization"
+  ) || fail authorization-output
   printf 'sha256=%s\n' "$(state_hash "$authorization")" >>"$GITHUB_OUTPUT"
   printf '%s\n' 'PORTAL_REHEARSAL_ISSUER=AUTHORIZED'
   exit 0
@@ -137,9 +143,12 @@ account=$(jq -er '
   .result[0] | select(.name=="devantler.tech" and .status=="active") | .account.id |
   select(type=="string" and test("\\A[a-f0-9]{32}\\z"))
 ' "$scratch/zone.json" 2>/dev/null) || fail account
-scope_digest() { local result; result=$(printf '%s' "$account/$1" | shasum -a 256) && printf '%s' "${result%% *}"; }
+scope_digest() {
+  local result
+  result=$(printf '%s' "$account/$1" | shasum -a 256) && printf '%s' "${result%% *}"
+}
 [[ $(scope_digest "$journal_bucket") == "$(jq -er .journalScopeSha256 "$authorization")" &&
-  $(scope_digest "$rehearsal_control_bucket") == "$(jq -er .controlScopeSha256 "$authorization")" ]] || fail scope
+$(scope_digest "$rehearsal_control_bucket") == "$(jq -er .controlScopeSha256 "$authorization")" ]] || fail scope
 
 r2_api="$provider_api/accounts/$account/r2"
 provider_request GET "$r2_api/buckets/$journal_bucket" "$scratch/journal.json" '' eu || fail journal

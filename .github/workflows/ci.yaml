@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+  merge_group:
   push:
     branches:
       - main
@@ -14,6 +15,14 @@ permissions:
   contents: read
 
 jobs:
+  megalinter:
+    name: MegaLinter
+    permissions:
+      contents: read
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@de72737f1cbd271f4d42de5b883cf21f156d6036 # v26.12.8
+    with:
+      validate-workflow-queues: true
+
   validate:
     name: Validate
     runs-on: ubuntu-latest
@@ -22,6 +31,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false # read-only job; nothing after checkout uses git credentials
+
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Install OpenTofu
         uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
@@ -54,7 +69,7 @@ jobs:
       # at the version the Platform runs (its crossplane HelmRelease). The provider
       # version is not pinned here: the validator reads it from the Platform's Provider
       # manifest.
-      CROSSPLANE_CLI_VERSION: v2.5.0
+      CROSSPLANE_CLI_URL: https://cli.crossplane.io/stable/v2.5.0/bin/linux_amd64/crossplane
       CROSSPLANE_CLI_SHA256: 065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e
       CROSSPLANE_IMAGE: xpkg.crossplane.io/crossplane/crossplane:v2.4.3
     steps:
@@ -68,8 +83,7 @@ jobs:
           persist-credentials: false
       - name: Install the Crossplane CLI
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crossplane" \
-            "https://cli.crossplane.io/stable/${CROSSPLANE_CLI_VERSION}/bin/linux_amd64/crossplane"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crossplane" "$CROSSPLANE_CLI_URL"
           echo "${CROSSPLANE_CLI_SHA256}  $RUNNER_TEMP/crossplane" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/crossplane"
           "$RUNNER_TEMP/crossplane" version --client
@@ -94,7 +108,7 @@ jobs:
     name: CI - Required Checks
     if: always()
     runs-on: ubuntu-latest
-    needs: [validate, crossplane-validate, retired-repo-links]
+    needs: [validate, crossplane-validate, retired-repo-links, megalinter]
     permissions:
       actions: read
     steps:
@@ -106,3 +120,4 @@ jobs:
             ${{ needs.validate.result }}
             ${{ needs.crossplane-validate.result }}
             ${{ needs.retired-repo-links.result }}
+            ${{ needs.megalinter.result == 'success' && 'success' || 'failure' }}

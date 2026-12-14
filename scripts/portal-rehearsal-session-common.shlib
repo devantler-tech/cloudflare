@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# shellcheck source=scripts/portal-journal-apply-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-apply-common.sh"
+# shellcheck source=scripts/portal-journal-apply-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-apply-common.shlib"
 
 readonly rehearsal_platform_repository=devantler-tech/platform
 readonly rehearsal_platform_repo_id=494599576
@@ -17,7 +17,7 @@ rehearsal_dispatch() {
     ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{6,15}$ &&
     ${PLATFORM_RUN:-} =~ ^[1-9][0-9]{6,15}$ ]] || return 1
   case "${GITHUB_ACTOR:-}:${GITHUB_ACTOR_ID:-}" in
-    'botantler-1[bot]:185060876'|'botantler-2[bot]:296234498') ;;
+    'botantler-1[bot]:185060876' | 'botantler-2[bot]:296234498') ;;
     *) return 1 ;;
   esac
   [[ -f ${GITHUB_EVENT_PATH:-} && ! -L $GITHUB_EVENT_PATH && $(wc -c <"$GITHUB_EVENT_PATH") -le 1048576 ]] &&

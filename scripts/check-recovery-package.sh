@@ -3,7 +3,10 @@
 # Actual authenticated decryption remains a separate operator recovery proof.
 set +x
 set -euo pipefail
-fail() { printf 'CLOUDFLARE_RECOVERY_PACKAGE=UNVERIFIED stage=%s\n' "$1" >&2; exit 2; }
+fail() {
+  printf 'CLOUDFLARE_RECOVERY_PACKAGE=UNVERIFIED stage=%s\n' "$1" >&2
+  exit 2
+}
 [[ $# == 1 ]] || fail arguments
 root=$1
 [[ -d "$root/recovery" && ! -L "$root/recovery" && -d "$root/.github" && ! -L "$root/.github" ]] || fail directory
@@ -11,8 +14,8 @@ shopt -s dotglob nullglob
 files=("$root/recovery/"*)
 expected_files=2
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=scripts/state-recovery-common.sh
-source "$script_dir/state-recovery-common.sh"
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$script_dir/state-recovery-common.shlib"
 if [[ -e "$root/recovery/state" || -L "$root/recovery/state" ]]; then
   expected_files=$((expected_files + 1))
   bash "$script_dir/check-state-recovery-package.sh" "$root" "$root/recovery/state" >/dev/null 2>&1 || fail state-package
@@ -28,11 +31,11 @@ recipient_file="$root/.github/dns-recovery-recipient.txt"
 for file in "$manifest" "$ciphertext" "$recipient_file"; do
   [[ -f "$file" && ! -L "$file" ]] || fail file
 done
-[[ $(wc -l < "$recipient_file") -eq 1 ]] || fail recipient
-IFS= read -r recipient < "$recipient_file" || fail recipient
+[[ $(wc -l <"$recipient_file") -eq 1 ]] || fail recipient
+IFS= read -r recipient <"$recipient_file" || fail recipient
 recovery_recipient_valid "$recipient" || fail recipient
 cmp -s "$recipient_file" <(printf '%s\n' "$recipient") || fail recipient
-[[ $(wc -c < "$manifest") -le 4096 ]] || fail manifest-size
+[[ $(wc -c <"$manifest") -le 4096 ]] || fail manifest-size
 # Streaming retains duplicate keys that an ordinary JSON object decoder loses.
 jq --stream -s -e '
   [.[] | select(length == 2) | .[0]] as $paths |
@@ -51,7 +54,7 @@ jq -s -e --arg recipient "$recipient" '
     .sourceRun < 9007199254740992 and .sourceRun == (.sourceRun | floor) and
     (.ciphertextSha256 | type == "string" and test("^[0-9a-f]{64}$")))
 ' "$manifest" >/dev/null 2>&1 || fail manifest
-size=$(wc -c < "$ciphertext")
+size=$(wc -c <"$ciphertext")
 [[ "$size" -ge 200 && "$size" -le 33554432 ]] || fail ciphertext-size
 recovery_cipher_header_valid "$ciphertext" "$size" "$recipient" || fail ciphertext-format
 digest=$(shasum -a 256 "$ciphertext") || fail checksum

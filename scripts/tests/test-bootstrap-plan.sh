@@ -10,9 +10,9 @@ for file in main.tf variables.tf versions.tf providers.tf outputs.tf .terraform.
   cp "$repo_root/$file" "$scratch/root/$file"
 done
 age-keygen -o "$scratch/key" 2>/dev/null
-age-keygen -y "$scratch/key" > "$scratch/root/.github/dns-recovery-recipient.txt"
+age-keygen -y "$scratch/key" >"$scratch/root/.github/dns-recovery-recipient.txt"
 actual_shasum=$(command -v shasum)
-cat > "$scratch/bin/shasum" <<'HASH'
+cat >"$scratch/bin/shasum" <<'HASH'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $* == *'/migration.tfplan.json.age' ]]; then
@@ -21,51 +21,35 @@ if [[ $* == *'/migration.tfplan.json.age' ]]; then
 fi
 exec "$FIXTURE_SHASUM" "$@"
 HASH
-cat > "$scratch/bin/curl" <<'CURL'
+cat >"$scratch/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
-[[ -z ${CLOUDFLARE_API_TOKEN:-} ]]
-url='' output=''
-while [[ $# -gt 0 ]]; do
-  case $1 in
-    --disable|--silent) shift ;;
-    --config) [[ $2 == - ]]; shift 2 ;;
-    --request) [[ $2 == GET ]]; shift 2 ;;
-    --proto) [[ $2 == '=https' ]]; shift 2 ;;
-    --noproxy) [[ $2 == '*' ]]; shift 2 ;;
-    --max-redirs) [[ $2 == 0 ]]; shift 2 ;;
-    --connect-timeout|--max-time|--max-filesize) shift 2 ;;
-    --output) output=$2; shift 2 ;;
-    --write-out) [[ $2 == '%{http_code}' ]]; shift 2 ;;
-    --url) url=$2; shift 2 ;;
-    *) exit 81 ;;
-  esac
-done
-IFS= read -r header
-[[ $header == 'header = "Authorization: Bearer AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' ]]
-printf '%s\n' "$url" >> "$FIXTURE_DIR/calls"
-case $url in
+source "$(dirname -- "$0")/provider-cli-fixture.shlib"
+fixture_cloudflare_get plan "$@"
+printf '%s\n' "${curl_args[url]}" >> "$FIXTURE_DIR/calls"
+case ${curl_args[url]} in
   'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50')
-    jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:[{id:"11111111111111111111111111111111",name:(if $scenario=="wrong-zone" then "other.invalid" else "devantler.tech" end),status:"active",account:{id:"22222222222222222222222222222222"}}],result_info:{total_count:1,total_pages:1}}' > "$output"
+    jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:[{id:"11111111111111111111111111111111",name:(if $scenario=="wrong-zone" then "other.invalid" else "devantler.tech" end),status:"active",account:{id:"22222222222222222222222222222222"}}],result_info:{total_count:1,total_pages:1}}' > "${curl_args[output]}"
     if [[ $FIXTURE_CASE == duplicate-json ]]; then
-      printf '%s\n' '{"success":false,"success":true,"result":[],"result_info":{}}' > "$output"
+      printf '%s\n' '{"success":false,"success":true,"result":[],"result_info":{}}' > "${curl_args[output]}"
     fi
     printf '200' ;;
   'https://api.cloudflare.com/client/v4/accounts/22222222222222222222222222222222/r2/buckets/cloudflare-bootstrap-state')
     if [[ $FIXTURE_CASE == bucket-present ]]; then
-      printf '%s\n' '{"success":true,"result":{"name":"cloudflare-bootstrap-state"}}' > "$output"
+      printf '%s\n' '{"success":true,"result":{"name":"cloudflare-bootstrap-state"}}' > "${curl_args[output]}"
       printf '200'
     elif [[ $FIXTURE_CASE == bucket-denied ]]; then
-      printf '%s\n' '{"success":false,"errors":[{"code":10003,"message":"PRIVATE_FIXTURE_ERROR"}]}' > "$output"
+      printf '%s\n' '{"success":false,"errors":[{"code":10003,"message":"PRIVATE_FIXTURE_ERROR"}]}' > "${curl_args[output]}"
       printf '403'
     else
-      printf '%s\n' '{"success":false,"errors":[{"code":10006,"message":"PRIVATE_FIXTURE_ERROR"}],"result":null}' > "$output"
+      printf '%s\n' '{"success":false,"errors":[{"code":10006,"message":"PRIVATE_FIXTURE_ERROR"}],"result":null}' > "${curl_args[output]}"
       printf '404'
     fi ;;
   *) exit 82 ;;
 esac
 CURL
-cat > "$scratch/bin/tofu" <<'TOFU'
+ln -s "$repo_root/scripts/tests/provider-cli-fixture.shlib" "$scratch/bin/provider-cli-fixture.shlib"
+cat >"$scratch/bin/tofu" <<'TOFU'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $1 == -chdir=* ]]
@@ -114,7 +98,7 @@ case $1 in
 esac
 TOFU
 chmod +x "$scratch/bin/curl" "$scratch/bin/tofu" "$scratch/bin/shasum"
-jq -n '{format_version:"1.2",terraform_version:"1.12.6",resource_changes:[{address:"cloudflare_zone.primary",mode:"managed",type:"cloudflare_zone",change:{actions:["no-op"],before:{id:"11111111111111111111111111111111"},after:{id:"11111111111111111111111111111111"}}},{address:"cloudflare_r2_bucket.buckets[\"cloudflare-bootstrap-state\"]",mode:"managed",type:"cloudflare_r2_bucket",change:{actions:["create"],before:null,after:{account_id:"22222222222222222222222222222222",name:"cloudflare-bootstrap-state",jurisdiction:"default",storage_class:"Standard"}}}]}' > "$scratch/plan.json"
+jq -n '{format_version:"1.2",terraform_version:"1.12.6",resource_changes:[{address:"cloudflare_zone.primary",mode:"managed",type:"cloudflare_zone",change:{actions:["no-op"],before:{id:"11111111111111111111111111111111"},after:{id:"11111111111111111111111111111111"}}},{address:"cloudflare_r2_bucket.buckets[\"cloudflare-bootstrap-state\"]",mode:"managed",type:"cloudflare_r2_bucket",change:{actions:["create"],before:null,after:{account_id:"22222222222222222222222222222222",name:"cloudflare-bootstrap-state",jurisdiction:"default",storage_class:"Standard"}}}]}' >"$scratch/plan.json"
 # Exercise one successful or refused run and independently inspect its transport.
 run_case() {
   local scenario=$1 expected=$2 rc=0 ref=refs/heads/main confirmation=PLAN_STATE_BOOTSTRAP credential=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -128,33 +112,39 @@ run_case() {
     GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1 GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GITHUB_RUN_ID=12345 \
     CONFIRMATION="$confirmation" CLOUDFLARE_API_TOKEN="$credential" TF_LOG=TRACE TF_CLI_ARGS_plan=-destroy \
     CLOUDFLARE_API_BASE_URL=https://untrusted.invalid OUTPUT_DIR="$case_dir/output" DIAGNOSTICS_DIR="$case_dir/diagnostics" \
-    bash "$repo_root/scripts/plan-state-bootstrap.sh" "$scratch/root" > "$case_dir/result" 2>&1 || rc=$?
+    bash "$repo_root/scripts/plan-state-bootstrap.sh" "$scratch/root" >"$case_dir/result" 2>&1 || rc=$?
   if [[ $expected == success ]]; then
-    [[ $rc == 0 ]] || { cat "$case_dir/result"; exit 1; }
+    [[ $rc == 0 ]] || {
+      cat "$case_dir/result"
+      exit 1
+    }
     grep -q '^CLOUDFLARE_BOOTSTRAP_PLAN=ENCRYPTED review=required provider_writes=0$' "$case_dir/result"
     [[ $(find "$case_dir/output" -type f | wc -l) -eq 6 ]]
     bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$case_dir/output/state" --identity-file "$scratch/key" >/dev/null
-    age --decrypt -i "$scratch/key" "$case_dir/output/migration.tfplan.json.age" > "$case_dir/plan.json" 2>/dev/null
+    age --decrypt -i "$scratch/key" "$case_dir/output/migration.tfplan.json.age" >"$case_dir/plan.json" 2>/dev/null
     cmp -s "$scratch/plan.json" "$case_dir/plan.json"
-    age --decrypt -i "$scratch/key" "$case_dir/output/migration.tfplan.age" > "$case_dir/plan" 2>/dev/null
+    age --decrypt -i "$scratch/key" "$case_dir/output/migration.tfplan.age" >"$case_dir/plan" 2>/dev/null
     [[ $(cat "$case_dir/plan") == PRIVATE_FIXTURE_SAVED_PLAN ]]
     jq -e '.schemaVersion==1 and .kind=="cloudflare-state-bootstrap-plan" and .sourceRun==12345 and .sourceCommit=="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" and .resourceCreates==1 and .resourceUpdates==0 and .resourceDeletes==0' "$case_dir/output/plan-manifest.json" >/dev/null
     for pair in "stateManifestSha256:$case_dir/output/state/manifest.json" "binaryPlaintextSha256:$case_dir/plan" "binaryCiphertextSha256:$case_dir/output/migration.tfplan.age" "jsonPlaintextSha256:$case_dir/plan.json" "jsonCiphertextSha256:$case_dir/output/migration.tfplan.json.age"; do
       expected_hash=$("$actual_shasum" -a 256 "${pair#*:}")
       jq -e --arg field "${pair%%:*}" --arg expected "${expected_hash%% *}" '.[$field]==$expected' "$case_dir/output/plan-manifest.json" >/dev/null
     done
-    [[ $(wc -l < "$case_dir/calls") -eq 2 ]]
-    [[ $(tr '\n' ' ' < "$case_dir/tofu-calls") == 'init import plan show state ' ]]
+    [[ $(wc -l <"$case_dir/calls") -eq 2 ]]
+    [[ $(tr '\n' ' ' <"$case_dir/tofu-calls") == 'init import plan show state ' ]]
     [[ ! -e $case_dir/diagnostics ]]
   else
-    [[ $rc == 2 && ! -e $case_dir/output ]] || { cat "$case_dir/result"; exit 1; }
+    [[ $rc == 2 && ! -e $case_dir/output ]] || {
+      cat "$case_dir/result"
+      exit 1
+    }
     case $scenario in
       state-zone-instances) grep -q 'stage=configuration-binding' "$case_dir/result" ;;
       state-*) grep -q 'stage=state-boundary' "$case_dir/result" ;;
     esac
     if [[ $scenario != wrong-ref && $scenario != wrong-confirmation && $scenario != missing-credential ]]; then
       [[ -f $case_dir/diagnostics/diagnostics.tar.gz.age ]]
-      age --decrypt -i "$scratch/key" "$case_dir/diagnostics/diagnostics.tar.gz.age" > "$case_dir/diagnostics.tar.gz" 2>/dev/null
+      age --decrypt -i "$scratch/key" "$case_dir/diagnostics/diagnostics.tar.gz.age" >"$case_dir/diagnostics.tar.gz" 2>/dev/null
       mkdir "$case_dir/decrypted-diagnostics"
       tar -xzf "$case_dir/diagnostics.tar.gz" -C "$case_dir/decrypted-diagnostics"
       jq -e '.schemaVersion==1 and .kind=="cloudflare-state-bootstrap-diagnostics" and .sourceRun==12345 and .exitCode==2 and (.stage|type=="string")' "$case_dir/decrypted-diagnostics/diagnostics-metadata.json" >/dev/null

@@ -28,7 +28,11 @@ jq -n --arg run "$PLATFORM_RUN" '
 ' >"$GITHUB_EVENT_PATH"
 age-keygen -o "$base/identity.agekey" 2>/dev/null
 recipient=$(age-keygen -y "$base/identity.agekey")
-digest() { local result; result=$(printf '%s' "$ISSUER_FIXTURE_ACCOUNT/$1" | shasum -a 256); printf '%s' "${result%% *}"; }
+digest() {
+  local result
+  result=$(printf '%s' "$ISSUER_FIXTURE_ACCOUNT/$1" | shasum -a 256)
+  printf '%s' "${result%% *}"
+}
 journal_scope=$(digest "$ISSUER_FIXTURE_BUCKET")
 control_scope=$(digest portal-rehearsal-control)
 jq -n --arg platform "$PLATFORM_RUN" --arg head "$ISSUER_PLATFORM_HEAD" --arg issuer "$GITHUB_RUN_ID" \
