@@ -68,13 +68,13 @@ manages the tokens.
      2. Add the set's ownership record.
      3. Forget the ownership record.
 
-     The apex TXT records, for example, move together. Each apply runs only after the previous
-     one has finished, with no older apply queued or running. All three go through the guarded
-     `dns-apply` workflow. Its handover validator
-     admits only A, AAAA and CNAME records without underscores today. So the first handover of
-     an MX, TXT or underscore-named record widens it, and keeps its ownership checks. (Widened
-     on 2026-12-14 to TXT records and underscore names. No MX record is handed over: the only
-     one is at the apex, which never moves to external-dns, see decision 2.)
+     The `_dmarc` TXT records, for example, move together. Each apply runs only after the
+     previous one has finished, with no older apply queued or running. All three go through the
+     guarded `dns-apply` workflow. Its handover validator admits A, AAAA, CNAME and TXT records,
+     underscore names included, and keeps its ownership checks. (Changed on 2026-12-14: it first
+     admitted only A, AAAA and CNAME records without underscores, and the example was the apex
+     TXT records. No apex record set moves to external-dns, see decision 2, and the only MX
+     record is at the apex.)
    - **Every other object** stays Observe-only in Crossplane until the change that deletes the
      OpenTofu apply workflows has merged, with no apply queued or running when it lands. Every
      apply is a manual dispatch from `main`, so once the workflows are gone from `main`, none
