@@ -3,13 +3,14 @@
 # external-dns. Product records stay with their products: www comes from the
 # business site's route, and the mail host, MTA-STS and Amazon SES records
 # from the platform. These are the zone's remaining records: the KSail
-# documentation, the mail domain's MX, SPF and DMARC records, and the
-# domain-ownership proofs.
+# documentation, the mail domain's DMARC record, and the domain-ownership
+# proofs.
 #
-# The apex CNAME is not here. external-dns discards a CNAME whose name also has
-# other record types it manages, here the apex MX and TXT records, and deletes
-# the CNAME once it owns it. It is a provider-cloudflare DNSRecord instead
-# (ADR 0003, decision 2), and its ownership record must never be created.
+# No apex record is here. external-dns names a record's ownership record by
+# splitting the name at its first dot, so the apex's would fall outside the
+# zone, and it would delete the apex CNAME once it owned the apex MX and TXT
+# records. The apex CNAME, MX and TXT records are provider-cloudflare
+# DNSRecords instead (dns-record-apex.yaml, ADR 0003, decision 2).
 #
 # The records already exist. They were created by devantler-tech/cloudflare's
 # OpenTofu, and external-dns takes them over through ownership records that
@@ -27,27 +28,6 @@ metadata:
   name: zone
 spec:
   endpoints:
-    # Mail for the domain goes to the company mail server.
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: MX
-      targets:
-        - 10 mail.devantler.tech
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
-    # No server sends with the domain itself as the envelope domain, and Apple
-    # verifies the domain for Apple Business.
-    - dnsName: devantler.tech
-      recordTTL: 3600
-      recordType: TXT
-      targets:
-        - '"v=spf1 -all"'
-        - '"apple-domain=e9xblGFwUZq601pe"'
-        - '"apple-domain-verification=4dQV9V0uTcnCM2Vu"'
-      providerSpecific:
-        - name: cloudflare/proxied
-          value: "false"
     # Mail that fails DMARC is quarantined; aggregate reports go to Cloudflare.
     - dnsName: _dmarc.devantler.tech
       recordType: TXT
