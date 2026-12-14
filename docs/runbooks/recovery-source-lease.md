@@ -38,7 +38,9 @@ declarative owner.
 
 Use the same private source plan that the Platform collector will receive.
 Choose a lease duration that fits the approved collection window and the
-expected time to copy the encrypted Kopia repository.
+expected time to copy the encrypted Kopia repository. Allow at least 26
+seconds beyond the requested lifetime for the provider call and clock
+rounding. The request keeps the exact lifetime from the reviewed scope.
 
 ```sh
 bash scripts/r2-recovery-source-lease.sh render "$SOURCE_PLAN" "$LEASE_SECONDS"
@@ -71,13 +73,18 @@ RECOVERY_R2_MINT_APPROVED=yes bash scripts/r2-recovery-source-lease.sh mint \
 `R2_RECOVERY_SOURCE=LEASE_READY` confirms a mode-`0600`
 `r2-source-lease.json` in the supplied directory. The credential broker
 hands that file to the Platform collector as descriptor 4. Remove it after
-the collector exits. Keep the CLI response and raw request private.
+the collector exits. The collector deadline uses the request start. Cloudflare
+starts the lifetime at issuance and returns no expiration timestamp. The broker
+only hands off a lease when the lifetime measured from response receipt also
+fits the approval window. Treat a provider timeout as an unknown issuance
+result and check parent credential custody before retrying. Keep the CLI
+response and raw request private.
 
-The synthetic fixture verifies the exact provider request, expiry, private
-handoff and refusal before provider contact when approval or the digest is
-missing. A local integration passed the broker handoff to the Platform
-collector and used native Kopia to recover the earlier selected synthetic
-mailbox message.
+The synthetic fixture verifies the exact provider request, delayed response,
+conservative expiry, private handoff and refusal before provider contact when
+the approval window or digest is insufficient. A local integration passed the
+broker handoff to the Platform collector and used native Kopia to recover the
+earlier selected synthetic mailbox message.
 
 Before using the live path, verify the existing parent permission
 and test that the temporary lease can enumerate its two approved prefixes,

@@ -19,6 +19,7 @@ esac
 "$3" =~ ^[1-9][0-9]{0,5}$ ]] || refuse
 ttl=$3
 ((ttl <= 604800)) || refuse
+provider_timeout=25
 scope=$(jq -cejS -s --argjson ttl "$ttl" '
   def matches($pattern): type=="string" and test($pattern);
   select(length==1) | .[0] |
@@ -46,7 +47,8 @@ stage=approval
 [[ ${RECOVERY_R2_MINT_APPROVED:-no} == yes && "$4" == "$pin" ]] || refuse
 account=$(jq -er '.account_id' <<<"$scope") || refuse
 approval_end=$(jq -er '.approval_expires_utc|fromdateiso8601' <<<"$scope") || refuse
-(($(date -u +%s) + ttl <= approval_end)) || refuse
+# Allow for the entire provider call and round up the subsecond clock reading.
+(($(date -u +%s) + provider_timeout + ttl + 1 <= approval_end)) || refuse
 
 stage=volatile_storage
 volatile=$5
@@ -76,16 +78,20 @@ jq -cej --slurpfile parent "$work/parent.json" '.request + {parentAccessKeyId:$p
   <<<"$scope" >"$work/request.json" || refuse
 
 stage=approval
-lease_end=$(($(date -u +%s) + ttl))
-((lease_end <= approval_end)) || refuse
+requested_at=$(date -u +%s) || refuse
+((requested_at + provider_timeout + ttl + 1 <= approval_end)) || refuse
 stage=provider
 unset CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR SSLKEYLOGFILE QLOGDIR
 status=$(curl --disable --config "$work/http.conf" --silent --fail --noproxy '*' --proto '=https' \
-  --connect-timeout 8 --max-time 25 --max-filesize 32768 --header 'Content-Type: application/json' \
+  --connect-timeout 8 --max-time "$provider_timeout" --max-filesize 32768 --header 'Content-Type: application/json' \
   --data-binary "@$work/request.json" --output "$work/response.json" --write-out '%{http_code}' \
   "https://api.cloudflare.com/client/v4/accounts/$account/r2/temp-access-credentials" </dev/null 3>&-) || refuse
 [[ "$status" == 200 && -s "$work/response.json" && $(wc -c <"$work/response.json") -le 32768 ]] || refuse
-((lease_end > $(date -u +%s))) || refuse
+received_at=$(date -u +%s) || refuse
+# R2 starts the lifetime at issuance. Use receipt as a bound for provider expiry
+# and request start as the conservative deadline handed to the collector.
+lease_end=$((requested_at + ttl))
+((received_at >= requested_at && received_at + ttl + 1 <= approval_end && received_at < lease_end)) || refuse
 jq -cejS -s --slurpfile parent "$work/parent.json" --argjson expiry "$lease_end" '
   def credential: type=="string" and length>=8 and length<=8192 and (explode|all(.>=33 and .!=127));
   select(length==1) | .[0] | select(.success==true and .errors==[]) | .result |

@@ -53,6 +53,9 @@ grep -Fxq 'header = "Authorization: Bearer synthetic-parent-api-token"' "$config
 [[ $(stat -f -c '%T' "$config") == tmpfs && $(stat -c '%a:%h' "$config") == 600:1 ]]
 jq -e --slurpfile approved "$FIXTURE_R2_BROKER/expected-request.json" '.==$approved[0]' "$request" >/dev/null
 printf '%s\n' call >>"$FIXTURE_R2_BROKER/provider-calls"
+if [[ -f "$FIXTURE_R2_BROKER/provider-receipt-time" ]]; then
+  cp -- "$FIXTURE_R2_BROKER/provider-receipt-time" "$FIXTURE_R2_BROKER/clock"
+fi
 if [[ -f "$FIXTURE_R2_BROKER/bad-response" ]]; then
   printf '%s\n' '{"success":true,"errors":[],"result":{"accessKeyId":"synthetic-source-access"}}' >"$result"
 else
@@ -109,4 +112,32 @@ rm -- "$handoff"
 touch "$temp/bad-response"
 refuses provider yes "$pin" "$volatile"
 [[ $(wc -l <"$temp/provider-calls") -eq 2 && -z $(find "$volatile" -mindepth 1 -print -quit) ]]
+rm -- "$temp/bad-response"
+
+cat >"$temp/bin/date" <<'BASH'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$#" == 2 && "$1" == -u && "$2" == +%s ]]
+cat -- "$FIXTURE_R2_BROKER/clock"
+BASH
+chmod 700 "$temp/bin/date"
+printf '%s\n' "$now" >"$temp/clock"
+plan="$temp/lease-only-window.json"
+jq -c --argjson deadline "$((now + 900))" '.approval_expires_utc=($deadline|todateiso8601)' "$approved_plan" >"$plan"
+window_pin=$(bash "$broker" render "$plan" 900 | jq -er '.scope_sha256')
+refuses approval yes "$window_pin" "$volatile"
+[[ $(wc -l <"$temp/provider-calls") -eq 2 ]]
+
+plan="$temp/lease-and-provider-window.json"
+jq -c --argjson deadline "$((now + 926))" '.approval_expires_utc=($deadline|todateiso8601)' "$approved_plan" >"$plan"
+window_pin=$(bash "$broker" render "$plan" 900 | jq -er '.scope_sha256')
+printf '%s\n' "$((now + 26))" >"$temp/provider-receipt-time"
+refuses provider yes "$window_pin" "$volatile"
+[[ $(wc -l <"$temp/provider-calls") -eq 3 && -z $(find "$volatile" -mindepth 1 -print -quit) ]]
+
+printf '%s\n' "$now" >"$temp/clock"
+printf '%s\n' "$((now + 25))" >"$temp/provider-receipt-time"
+[[ $(mint yes "$window_pin" "$volatile") == R2_RECOVERY_SOURCE=LEASE_READY ]]
+jq -e --argjson deadline "$((now + 900))" '(.expires_utc|fromdateiso8601)==$deadline' "$handoff" >/dev/null
+[[ $(wc -l <"$temp/provider-calls") -eq 4 ]]
 printf '%s\n' 'Cloudflare source delegation bound the exact reads and handed temporary credentials only to private tmpfs.'
