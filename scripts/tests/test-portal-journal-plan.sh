@@ -73,7 +73,10 @@ reject '.variables.r2_lifecycle_rules.value["fixture-portal-journal"] = false' '
 reject '.resource_changes += [{"address":"cloudflare_dns_record.primary","change":{"actions":["update"]}}]' 'DNS change'
 reject '.resource_drift = [{"address":"cloudflare_r2_bucket.buckets[\"other\"]"}]' 'unresolved drift'
 
-if { cat "$plan"; cat "$plan"; } | check; then
+if {
+  cat "$plan"
+  cat "$plan"
+} | check; then
   echo 'The guard accepted more than one plan.' >&2
   exit 1
 fi

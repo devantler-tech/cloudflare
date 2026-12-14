@@ -4,11 +4,15 @@ set +x
 set -euo pipefail
 umask 077
 # Report a fixed stage and terminate without exposing captured provider output.
-stop() { failure_stage=$1; printf 'CLOUDFLARE_BOOTSTRAP_PLAN=UNVERIFIED stage=%s\n' "$1" >&2; exit 2; }
-[[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main \
-  && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler \
-  && ${GITHUB_RUN_ATTEMPT:-} == 1 && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ \
-  && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{0,15}$ && ${CONFIRMATION:-} == PLAN_STATE_BOOTSTRAP ]] || stop dispatch
+stop() {
+  failure_stage=$1
+  printf 'CLOUDFLARE_BOOTSTRAP_PLAN=UNVERIFIED stage=%s\n' "$1" >&2
+  exit 2
+}
+[[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
+  ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler &&
+  ${GITHUB_RUN_ATTEMPT:-} == 1 && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ &&
+  ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{0,15}$ && ${CONFIRMATION:-} == PLAN_STATE_BOOTSTRAP ]] || stop dispatch
 [[ $# == 1 && -d $1 && ! -L $1 ]] || stop root
 root=$1
 [[ -n ${CLOUDFLARE_API_TOKEN:-} ]] || stop credential
@@ -19,16 +23,16 @@ unset CLOUDFLARE_API_TOKEN
 # settings must not alter the reviewed provider invocation or expose its data.
 while IFS= read -r variable; do
   case $variable in
-    TF_*|TOFU_*|CLOUDFLARE_*|AWS_*|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|http_proxy|https_proxy|all_proxy|no_proxy) unset "$variable" ;;
+    TF_* | TOFU_* | CLOUDFLARE_* | AWS_* | HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy) unset "$variable" ;;
   esac
 done < <(compgen -e)
 for tool in jq curl age tofu shasum tar; do command -v "$tool" >/dev/null 2>&1 || stop tools; done
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop destination
-[[ -n ${DIAGNOSTICS_DIR:-} && $DIAGNOSTICS_DIR == /* && ! -e $DIAGNOSTICS_DIR && ! -L $DIAGNOSTICS_DIR \
-  && $DIAGNOSTICS_DIR != "$OUTPUT_DIR" ]] || stop diagnostics-destination
+[[ -n ${DIAGNOSTICS_DIR:-} && $DIAGNOSTICS_DIR == /* && ! -e $DIAGNOSTICS_DIR && ! -L $DIAGNOSTICS_DIR &&
+  $DIAGNOSTICS_DIR != "$OUTPUT_DIR" ]] || stop diagnostics-destination
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=scripts/state-recovery-common.sh
-source "$script_dir/state-recovery-common.sh"
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$script_dir/state-recovery-common.shlib"
 recipient=$(state_recipient "$root")
 scratch=$(mktemp -d)
 owned_output=false
@@ -39,14 +43,14 @@ prepare_diagnostics() {
   local rc=$1 file
   local files=(diagnostics-metadata.json)
   jq -n --arg source "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --arg stage "$failure_stage" --argjson code "$rc" \
-    '{schemaVersion:1,kind:"cloudflare-state-bootstrap-diagnostics",sourceCommit:$source,sourceRun:$run,stage:$stage,exitCode:$code}' > "$scratch/diagnostics-metadata.json" || return 1
+    '{schemaVersion:1,kind:"cloudflare-state-bootstrap-diagnostics",sourceCommit:$source,sourceRun:$run,stage:$stage,exitCode:$code}' >"$scratch/diagnostics-metadata.json" || return 1
   # Fixed, bounded files only: no provider executable, environment or credential
   # file is collected. The encrypted archive is separate from a valid proposal.
   for file in zone.json bucket.json init.log import.log plan.log show.log state.log guard.log package.log plan.json state.json work/terraform.tfstate work/migration.tfplan work/production.auto.tfvars.json; do
-    if [[ -f $scratch/$file && ! -L $scratch/$file && $(wc -c < "$scratch/$file") -le 16777216 ]]; then files+=("$file"); fi
+    if [[ -f $scratch/$file && ! -L $scratch/$file && $(wc -c <"$scratch/$file") -le 16777216 ]]; then files+=("$file"); fi
   done
   tar -czf "$scratch/diagnostics.tar.gz" -C "$scratch" "${files[@]}" 2>/dev/null || return 1
-  [[ $(wc -c < "$scratch/diagnostics.tar.gz") -le 33554432 ]] || return 1
+  [[ $(wc -c <"$scratch/diagnostics.tar.gz") -le 33554432 ]] || return 1
   age -r "$recipient" -o "$scratch/diagnostics.tar.gz.age" "$scratch/diagnostics.tar.gz" 2>/dev/null || return 1
   mkdir -m 700 "$DIAGNOSTICS_DIR" 2>/dev/null || return 1
   if ! mv "$scratch/diagnostics.tar.gz.age" "$DIAGNOSTICS_DIR/diagnostics.tar.gz.age" 2>/dev/null; then
@@ -98,21 +102,21 @@ for file in main.tf variables.tf versions.tf providers.tf outputs.tf .terraform.
   [[ -f $root/$file && ! -L $root/$file ]] || stop source
   cp "$root/$file" "$scratch/work/$file" || stop source
 done
-printf 'terraform {\n  backend "local" {}\n}\n' > "$scratch/work/backend_override.tf"
-jq -n --arg account "$account_id" '{account_id:$account,zone_name:"devantler.tech",dns_records:{},r2_buckets:{"cloudflare-bootstrap-state":{jurisdiction:"default",storage_class:"Standard"}},r2_lifecycle_rules:{},account_tokens:{}}' > "$scratch/work/production.auto.tfvars.json"
+printf 'terraform {\n  backend "local" {}\n}\n' >"$scratch/work/backend_override.tf"
+jq -n --arg account "$account_id" '{account_id:$account,zone_name:"devantler.tech",dns_records:{},r2_buckets:{"cloudflare-bootstrap-state":{jurisdiction:"default",storage_class:"Standard"}},r2_lifecycle_rules:{},account_tokens:{}}' >"$scratch/work/production.auto.tfvars.json"
 # Expose the credential only to the isolated provider process, never its argv.
 provider_tofu() (
   export CLOUDFLARE_API_TOKEN="$provider_token" TF_IN_AUTOMATION=true CHECKPOINT_DISABLE=1
   tofu -chdir="$scratch/work" "$@"
 )
-provider_tofu init -input=false -lockfile=readonly > "$scratch/init.log" 2>&1 || stop init
-provider_tofu import -input=false cloudflare_zone.primary "$zone_id" > "$scratch/import.log" 2>&1 || stop import
+provider_tofu init -input=false -lockfile=readonly >"$scratch/init.log" 2>&1 || stop init
+provider_tofu import -input=false cloudflare_zone.primary "$zone_id" >"$scratch/import.log" 2>&1 || stop import
 plan_rc=0
-provider_tofu plan -input=false -detailed-exitcode -out=migration.tfplan > "$scratch/plan.log" 2>&1 || plan_rc=$?
+provider_tofu plan -input=false -detailed-exitcode -out=migration.tfplan >"$scratch/plan.log" 2>&1 || plan_rc=$?
 [[ $plan_rc == 0 || $plan_rc == 2 ]] || stop plan
-provider_tofu show -json migration.tfplan > "$scratch/plan.json" 2> "$scratch/show.log" || stop show
+provider_tofu show -json migration.tfplan >"$scratch/plan.json" 2>"$scratch/show.log" || stop show
 state_unique_json "$scratch/plan.json" || stop plan-json
-bash "$script_dir/assert-no-destructive-plan.sh" "$scratch/plan.json" > "$scratch/guard.log" 2>&1 || stop destructive
+bash "$script_dir/assert-no-destructive-plan.sh" "$scratch/plan.json" >"$scratch/guard.log" 2>&1 || stop destructive
 # The read-only first plan admits one existing unchanged zone and one new state
 # bucket only. An update, unrelated create, deferred evaluation or error is HOLD.
 jq -e --arg account "$account_id" --arg zone "$zone_id" '
@@ -129,7 +133,7 @@ jq -e --arg account "$account_id" --arg zone "$zone_id" '
       .change.after.jurisdiction=="default" and .change.after.storage_class=="Standard"
     end)
 ' "$scratch/plan.json" >/dev/null 2>&1 || stop change-boundary
-provider_tofu state pull > "$scratch/state.json" 2> "$scratch/state.log" || stop state
+provider_tofu state pull >"$scratch/state.json" 2>"$scratch/state.log" || stop state
 state_payloads "$scratch/state.json" "$scratch/work/production.auto.tfvars.json"
 # Import keeps an entry with no instances for each declared for_each that is
 # empty. Those carry no object, so only the zone may hold one; anything else is HOLD.
@@ -146,7 +150,7 @@ unset provider_token account_id zone_id
 mkdir -m 700 "$OUTPUT_DIR" 2>/dev/null || stop destination
 owned_output=true
 captured_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-bash "$script_dir/prepare-state-recovery-package.sh" "$root" "$scratch/state.json" "$scratch/work/production.auto.tfvars.json" "$OUTPUT_DIR/state" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$captured_at" > "$scratch/package.log" 2>&1 || stop recovery-package
+bash "$script_dir/prepare-state-recovery-package.sh" "$root" "$scratch/state.json" "$scratch/work/production.auto.tfvars.json" "$OUTPUT_DIR/state" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$captured_at" >"$scratch/package.log" 2>&1 || stop recovery-package
 age -r "$recipient" -o "$OUTPUT_DIR/migration.tfplan.age" "$scratch/work/migration.tfplan" 2>/dev/null || stop encryption
 age -r "$recipient" -o "$OUTPUT_DIR/migration.tfplan.json.age" "$scratch/plan.json" 2>/dev/null || stop encryption
 # Evaluate each fallible hash before jq: a command substitution in jq's argv
@@ -163,6 +167,6 @@ jq -n --arg source "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" --arg captured "
   --arg stateManifestSha256 "$state_manifest_sha256" \
   --arg binaryPlaintextSha256 "$binary_plaintext_sha256" --arg binaryCiphertextSha256 "$binary_ciphertext_sha256" \
   --arg jsonPlaintextSha256 "$json_plaintext_sha256" --arg jsonCiphertextSha256 "$json_ciphertext_sha256" \
-  '{schemaVersion:1,kind:"cloudflare-state-bootstrap-plan",sourceCommit:$source,sourceRun:$run,capturedAt:$captured,stateManifestSha256:$stateManifestSha256,binaryPlaintextSha256:$binaryPlaintextSha256,binaryCiphertextSha256:$binaryCiphertextSha256,jsonPlaintextSha256:$jsonPlaintextSha256,jsonCiphertextSha256:$jsonCiphertextSha256,resourceCreates:1,resourceUpdates:0,resourceDeletes:0}' > "$OUTPUT_DIR/plan-manifest.json"
+  '{schemaVersion:1,kind:"cloudflare-state-bootstrap-plan",sourceCommit:$source,sourceRun:$run,capturedAt:$captured,stateManifestSha256:$stateManifestSha256,binaryPlaintextSha256:$binaryPlaintextSha256,binaryCiphertextSha256:$binaryCiphertextSha256,jsonPlaintextSha256:$jsonPlaintextSha256,jsonCiphertextSha256:$jsonCiphertextSha256,resourceCreates:1,resourceUpdates:0,resourceDeletes:0}' >"$OUTPUT_DIR/plan-manifest.json"
 complete=true
 printf '%s\n' 'CLOUDFLARE_BOOTSTRAP_PLAN=ENCRYPTED review=required provider_writes=0'

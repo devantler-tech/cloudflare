@@ -24,8 +24,8 @@ trap 'exit 2' INT TERM
   ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ &&
   (${JOURNAL_PHASE:-} == apply || ${JOURNAL_PHASE:-} == recover) ]] || stop
 root=$1
-# shellcheck source=scripts/portal-journal-apply-common.sh
-source "$root/scripts/portal-journal-apply-common.sh"
+# shellcheck source=scripts/portal-journal-apply-common.shlib
+source "$root/scripts/portal-journal-apply-common.shlib"
 
 stage=configuration
 profile=${R2_BUCKET_PROFILE:-}
@@ -100,8 +100,8 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   capture "$scratch/recovered.json" "$desired" recovered || stop
   stage=live-protection
   [[ $(bucket_request '' "$scratch/bucket.json") == 200 &&
-    $(bucket_request /lock "$scratch/lock.json") == 200 &&
-    $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
+  $(bucket_request /lock "$scratch/lock.json") == 200 &&
+  $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
   domain=''
   if [[ $profile == witness-discovery ]]; then
     domain="$scratch/managed-domain.json"

@@ -25,7 +25,7 @@ for scenario in ref actor repository event attempt confirmation runner workflow 
       phase) MIGRATION_PHASE=apply ;;
     esac
     rc=0
-    bash "$root/scripts/migrate-state-backend.sh" "$root" > "$scratch/refusal" 2>&1 || rc=$?
+    bash "$root/scripts/migrate-state-backend.sh" "$root" >"$scratch/refusal" 2>&1 || rc=$?
     [[ $rc == 2 ]]
     grep -qx 'CLOUDFLARE_STATE_MIGRATION=UNVERIFIED stage=dispatch' "$scratch/refusal"
   )

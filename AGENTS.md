@@ -37,6 +37,9 @@ clean documentation, rejected retired links, and missing configuration. Run
 `bash scripts/test-retired-repo-links.sh <released-validator-binary>` to repeat
 the clean and disposable failure fixtures locally.
 
+Required CI also runs MegaLinter on pull requests and merge groups, and verifies
+protected `main` on push. The scan requires zero findings and fixes.
+
 ## Maintenance
 
 - Use OpenTofu 1.12.x and the official Cloudflare provider version pinned in

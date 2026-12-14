@@ -1,7 +1,18 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
+
+# Retain only the encrypted evidence bundle and clean the temporary work area.
+backend_release_scratch() {
+  local work=$1 output_created=$2 recipient=$3 output_dir=$4 rc=0
+  if [[ $output_created == true && -d "$work/evidence" ]]; then
+    tar -czf "$work/evidence.tar.gz" -C "$work" evidence >/dev/null 2>&1 &&
+      age -r "$recipient" -o "$output_dir/evidence.tar.gz.age" "$work/evidence.tar.gz" 2>/dev/null || rc=2
+  fi
+  rm -rf -- "$work" || rc=2
+  return "$rc"
+}
 # Pure validation shared by the confirmed backend proof and its negative tests.
-# shellcheck source=scripts/state-recovery-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/state-recovery-common.sh"
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/state-recovery-common.shlib"
 # gh trims final line endings from stdin secrets. Restore only a missing native
 # JSON capture LF; authentication still requires the full reviewed byte digest.
 backend_configuration_input() {
@@ -11,7 +22,7 @@ backend_configuration_input() {
 # deriving any provider account or backend destination from those values.
 retained_backend_configuration() {
   local root=$1 file=$2 package="$1/recovery/backend-source"
-  [[ -f "$file" && ! -L "$file" && $(wc -c < "$file") -le 8388608 ]] || return 1
+  [[ -f "$file" && ! -L "$file" && $(wc -c <"$file") -le 8388608 ]] || return 1
   bash "$root/scripts/check-state-recovery-package.sh" "$root" "$package" >/dev/null 2>&1 || return 1
   [[ $(state_hash "$file") == "$(jq -er .configurationPlaintextSha256 "$package/manifest.json")" ]] || return 1
   state_unique_json "$file" || return 1
@@ -69,20 +80,23 @@ backend_migration_state() (
   migration_private=$(mktemp -d)
   trap 'rm -rf "$migration_private"' EXIT
   # Bound the input before buffering it; no partial accepted file is exposed.
-  head -c 49153 > "$migration_private/input"
-  [[ $(wc -c < "$migration_private/input") -le 49152 ]] || return 1
+  head -c 49153 >"$migration_private/input"
+  [[ $(wc -c <"$migration_private/input") -le 49152 ]] || return 1
   jq -Rsje 'select(length>0 and test("^[A-Za-z0-9+/]*={0,2}$")) |
-    . as $encoded | @base64d | select((@base64)==$encoded)' "$migration_private/input" > "$migration_private/state.json" 2>/dev/null || return 1
+    . as $encoded | @base64d | select((@base64)==$encoded)' "$migration_private/input" >"$migration_private/state.json" 2>/dev/null || return 1
   [[ $(state_hash "$migration_private/state.json") == "$(jq -er .statePlaintextSha256 "$migration_root/recovery/backend-source/manifest.json")" ]] || return 1
   state_payloads "$migration_private/state.json" "$migration_configuration"
-  (set -o noclobber; cat "$migration_private/state.json" > "$migration_output") 2>/dev/null || return 1
+  (
+    set -o noclobber
+    cat "$migration_private/state.json" >"$migration_output"
+  ) 2>/dev/null || return 1
 )
 # Require an actual successful first-attempt proof from this same reviewed main.
 backend_proof_run() {
   local proof_file=$1 proof_source=$2 proof_id=$3 migration_id=$4
   [[ $proof_source =~ ^[a-f0-9]{40}$ && $proof_id =~ ^[1-9][0-9]{5,15}$ &&
     $migration_id =~ ^[1-9][0-9]{5,15}$ && $proof_id != "$migration_id" &&
-    -f $proof_file && ! -L $proof_file && $(wc -c < "$proof_file") -le 1048576 ]] || return 1
+    -f $proof_file && ! -L $proof_file && $(wc -c <"$proof_file") -le 1048576 ]] || return 1
   state_unique_json "$proof_file" || return 1
   jq -e --arg source "$proof_source" --arg run "$proof_id" '
     (.id|tostring)==$run and .head_sha==$source and .head_branch=="main" and
@@ -95,7 +109,7 @@ backend_proof_run() {
 # Reject missing/extra fields and unsafe header characters without printing it.
 backend_session() {
   local file=$1
-  [[ -f "$file" && ! -L "$file" && $(wc -c < "$file") -le 32768 ]] || return 1
+  [[ -f "$file" && ! -L "$file" && $(wc -c <"$file") -le 32768 ]] || return 1
   state_unique_json "$file" || return 1
   jq -e '
     .success==true and (.errors==null or .errors==[]) and

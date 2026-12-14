@@ -3,8 +3,8 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/state-recovery-common.sh
-source "$root/scripts/state-recovery-common.sh"
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$root/scripts/state-recovery-common.shlib"
 
 refuse() {
   printf '%s\n' 'Witness discovery export is invalid' >&2
@@ -14,7 +14,7 @@ refuse() {
 issuer=${1:-}
 file=${2:-}
 [[ $# == 2 && $issuer =~ ^https://pub-[0-9a-f]{32}\.r2\.dev$ ]] || refuse
-[[ -f $file && -s $file && ! -L $file && $(wc -c < "$file") -le 32768 ]] || refuse
+[[ -f $file && -s $file && ! -L $file && $(wc -c <"$file") -le 32768 ]] || refuse
 state_unique_json "$file" || refuse
 
 canonical=$(jq -ce --arg issuer "$issuer" '

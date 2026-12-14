@@ -2,8 +2,8 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
-# shellcheck source=scripts/portal-journal-plan-common.sh
-source "$root/scripts/portal-journal-plan-common.sh"
+# shellcheck source=scripts/portal-journal-plan-common.shlib
+source "$root/scripts/portal-journal-plan-common.shlib"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -353,10 +353,13 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
   fi
   [[ ! -e "$scratch/result-$scenario" ]]
   case $scenario in
-    occupied) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"; [[ ! -s "$scratch/tofu-calls" ]] ;;
+    occupied)
+      grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=bucket-absence' "$scratch/run.out"
+      [[ ! -s "$scratch/tofu-calls" ]]
+      ;;
     unavailable-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-read' "$scratch/run.out" ;;
     duplicate-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-parse' "$scratch/run.out" ;;
-    new-generation|other-content|serializer-drift)
+    new-generation | other-content | serializer-drift)
       verdict=retained-generation
       if [[ $scenario != new-generation ]]; then verdict=retained-content; fi
       grep -qx "CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=$verdict" "$scratch/run.out"
@@ -376,7 +379,10 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
         jq -e '.serial==3 and .outputs=={}' "$scratch/conflict-state.json" >/dev/null
       fi
       ;;
-    unstable-conflict) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-capture-changed' "$scratch/run.out"; [[ ! -e "$scratch/conflict-$scenario" ]] ;;
+    unstable-conflict)
+      grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=retained-capture-changed' "$scratch/run.out"
+      [[ ! -e "$scratch/conflict-$scenario" ]]
+      ;;
     unrelated-plan) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=boundary' "$scratch/run.out" ;;
     changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-changed' "$scratch/run.out" ;;
   esac

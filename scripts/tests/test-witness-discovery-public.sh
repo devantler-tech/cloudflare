@@ -6,10 +6,10 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 issuer=https://pub-0123456789abcdef0123456789abcdef.r2.dev
 mkdir "$scratch/bin"
-printf '{"issuer":"%s","jwks_uri":"%s/keys"}\n' "$issuer" "$issuer" > "$scratch/discovery.json"
-printf '%s\n' '{"keys":[{"kty":"RSA","kid":"fixture","e":"AQAB","n":"AQID"}]}' > "$scratch/jwks.json"
+printf '{"issuer":"%s","jwks_uri":"%s/keys"}\n' "$issuer" "$issuer" >"$scratch/discovery.json"
+printf '%s\n' '{"keys":[{"kty":"RSA","kid":"fixture","e":"AQAB","n":"AQID"}]}' >"$scratch/jwks.json"
 
-cat > "$scratch/bin/curl" <<'CURL'
+cat >"$scratch/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $1 == --disable ]]
@@ -62,9 +62,9 @@ chmod +x "$scratch/bin/curl"
 probe() {
   local scenario=$1
   shift
-  : > "$scratch/requests"
+  : >"$scratch/requests"
   FIXTURE_MODE=$scenario FIXTURE_DIR=$scratch FIXTURE_ISSUER=$issuer PATH="$scratch/bin:$PATH" \
-    bash "$root/scripts/check-witness-discovery-public.sh" "$@" > "$scratch/out" 2> "$scratch/error"
+    bash "$root/scripts/check-witness-discovery-public.sh" "$@" >"$scratch/out" 2>"$scratch/error"
 }
 
 reject() {

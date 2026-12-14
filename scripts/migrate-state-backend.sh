@@ -9,11 +9,7 @@ stop() { exit 2; }
 finish() {
   local rc=$?
   if [[ -n "$scratch" ]]; then
-    if [[ $output_created == true && -d "$scratch/evidence" ]]; then
-      tar -czf "$scratch/evidence.tar.gz" -C "$scratch" evidence >/dev/null 2>&1 &&
-        age -r "$recipient" -o "$OUTPUT_DIR/evidence.tar.gz.age" "$scratch/evidence.tar.gz" 2>/dev/null || rc=2
-    fi
-    rm -rf "$scratch"
+    backend_release_scratch "$scratch" "$output_created" "${recipient:-}" "${OUTPUT_DIR:-}" || rc=2
   fi
   if [[ $rc != 0 ]]; then
     printf 'CLOUDFLARE_STATE_MIGRATION=UNVERIFIED stage=%s\n' "$stage" >&2
@@ -32,7 +28,7 @@ trap 'exit 2' INT TERM
   ${CONFIRMATION:-} == MIGRATE_STATE_BACKEND &&
   (${MIGRATION_PHASE:-} == migrate || ${MIGRATION_PHASE:-} == recover) ]] || stop
 root=$1
-source "$root/scripts/r2-backend-common.sh"
+source "$root/scripts/r2-backend-common.shlib"
 stage=configuration
 [[ -n ${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-} && ${#CLOUDFLARE_BOOTSTRAP_CONFIGURATION} -le 8388608 &&
   -n ${CLOUDFLARE_BOOTSTRAP_MIGRATION_STATE:-} && ${#CLOUDFLARE_BOOTSTRAP_MIGRATION_STATE} -le 49152 &&
@@ -43,7 +39,7 @@ for tool in tofu timeout jq curl age tar gh; do command -v "$tool" >/dev/null 2>
 scratch=$(mktemp -d /dev/shm/cloudflare-state-migration.XXXXXXXX)
 mkdir "$scratch/evidence" "$scratch/home" "$scratch/work"
 recipient=$(state_recipient "$root")
-printf '%s' "$CLOUDFLARE_BOOTSTRAP_CONFIGURATION" | backend_configuration_input > "$scratch/configuration.json" || stop
+printf '%s' "$CLOUDFLARE_BOOTSTRAP_CONFIGURATION" | backend_configuration_input >"$scratch/configuration.json" || stop
 unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION
 printf '%s' "$CLOUDFLARE_BOOTSTRAP_MIGRATION_STATE" | backend_migration_state "$root" "$scratch/configuration.json" "$scratch/source.json" || stop
 unset CLOUDFLARE_BOOTSTRAP_MIGRATION_STATE
@@ -52,7 +48,7 @@ output_created=true
 stage=prerequisite
 unset GH_HOST GH_ENTERPRISE_HOST GH_ENTERPRISE_TOKEN GH_DEBUG GH_FORCE_TTY
 export GH_CONFIG_DIR="$scratch/gh" GH_PROMPT_DISABLED=1 GH_NO_UPDATE_NOTIFIER=1 GH_PAGER=cat
-gh api "repos/devantler-tech/cloudflare/actions/runs/$PROOF_RUN" > "$scratch/proof-run.json" 2> "$scratch/gh.err" || stop
+gh api "repos/devantler-tech/cloudflare/actions/runs/$PROOF_RUN" >"$scratch/proof-run.json" 2>"$scratch/gh.err" || stop
 backend_proof_run "$scratch/proof-run.json" "$GITHUB_SHA" "$PROOF_RUN" "$GITHUB_RUN_ID" || stop
 unset GH_TOKEN GITHUB_TOKEN
 account=$(jq -er .account_id "$scratch/configuration.json")
@@ -68,21 +64,22 @@ request() {
     curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
       --connect-timeout 10 --max-time 30 --max-filesize 32768 --silent --fail-with-body \
       --write-out '%{http_code}' "${args[@]}" 2>/dev/null) || rc=$?
-  if [[ $status =~ ^[0-9]{3}$ ]]; then printf 'status=%s curl_exit=%s\n' "$status" "$rc" >> "$scratch/evidence/http.log"; fi
-  jq -r '.errors[]?.code | select(type=="number") | "provider_code=\(.)"' "$response" >> "$scratch/evidence/http.log" 2>/dev/null || true
+  if [[ $status =~ ^[0-9]{3}$ ]]; then printf 'status=%s curl_exit=%s\n' "$status" "$rc" >>"$scratch/evidence/http.log"; fi
+  jq -r '.errors[]?.code | select(type=="number") | "provider_code=\(.)"' "$response" >>"$scratch/evidence/http.log" 2>/dev/null || true
   [[ $rc == 0 && $status == 200 ]] && state_unique_json "$response" &&
     jq -e '.success==true and (.errors==null or .errors==[])' "$response" >/dev/null 2>&1
 }
 request GET "https://api.cloudflare.com/client/v4/accounts/$account/tokens/verify" "$scratch/parent.json" || stop
 parent=$(jq -er 'if .result.status=="active" and (.result.id|type=="string" and test("^[a-f0-9]{32}$")) then .result.id else error("invalid parent") end' "$scratch/parent.json" 2>/dev/null) || stop
-jq -n --arg parent "$parent" '{parentAccessKeyId:$parent,bucket:"cloudflare-bootstrap-state",permission:"object-read-write",ttlSeconds:900,prefixes:["cloudflare/"]}' > "$scratch/request.json"
+jq -n --arg parent "$parent" '{parentAccessKeyId:$parent,bucket:"cloudflare-bootstrap-state",permission:"object-read-write",ttlSeconds:900,prefixes:["cloudflare/"]}' >"$scratch/request.json"
 stage=session
 request POST "https://api.cloudflare.com/client/v4/accounts/$account/r2/temp-access-credentials" "$scratch/session.json" "$scratch/request.json" || stop
 backend_session "$scratch/session.json" || stop
 # Native tools receive only the selected short-lived backend session. The
 # existing account token enters provider validation/plans, never init/copy.
 native() (
-  local provider_mode=$1; shift
+  local provider_mode=$1
+  shift
   while IFS= read -r name; do [[ $name == PATH ]] || unset "$name"; done < <(compgen -e)
   export HOME="$scratch/home" TF_IN_AUTOMATION=1 CHECKPOINT_DISABLE=1 AWS_EC2_METADATA_DISABLED=true
   AWS_ACCESS_KEY_ID=$(jq -er .result.accessKeyId "$scratch/session.json")
@@ -97,7 +94,7 @@ for file in main.tf variables.tf versions.tf providers.tf outputs.tf .terraform.
   cp "$root/$file" "$scratch/work/$file"
 done
 cp "$scratch/configuration.json" "$scratch/work/production.auto.tfvars.json"
-cat > "$scratch/backend.hcl" <<HCL
+cat >"$scratch/backend.hcl" <<HCL
 bucket = "cloudflare-bootstrap-state"
 key = "cloudflare/production.tfstate"
 workspace_key_prefix = "cloudflare/workspaces"
@@ -112,31 +109,31 @@ skip_s3_checksum = true
 use_lockfile = true
 HCL
 stage=runtime-version
-native local tofu version -json > "$scratch/evidence/version.json" 2>/dev/null || stop
+native local tofu version -json >"$scratch/evidence/version.json" 2>/dev/null || stop
 jq -e '.terraform_version=="1.12.6"' "$scratch/evidence/version.json" >/dev/null 2>&1 || stop
 if [[ $MIGRATION_PHASE == migrate ]]; then
-  printf 'terraform {\n  backend "local" {}\n}\n' > "$scratch/work/backend_override.tf"
+  printf 'terraform {\n  backend "local" {}\n}\n' >"$scratch/work/backend_override.tf"
   cp "$scratch/source.json" "$scratch/work/terraform.tfstate"
   stage=local-initialize
-  native local timeout --kill-after=10s 120 tofu -chdir="$scratch/work" init -input=false -lockfile=readonly -no-color > "$scratch/evidence/local-init.log" 2>&1 || stop
+  native local timeout --kill-after=10s 120 tofu -chdir="$scratch/work" init -input=false -lockfile=readonly -no-color >"$scratch/evidence/local-init.log" 2>&1 || stop
   stage=local-convergence
-  native provider timeout --kill-after=10s 120 tofu -chdir="$scratch/work" plan -lock-timeout=0s -detailed-exitcode -input=false -no-color > "$scratch/evidence/local-plan.log" 2>&1 || stop
+  native provider timeout --kill-after=10s 120 tofu -chdir="$scratch/work" plan -lock-timeout=0s -detailed-exitcode -input=false -no-color >"$scratch/evidence/local-plan.log" 2>&1 || stop
   rm "$scratch/work/backend_override.tf"
   stage=migrate
-  native local bash "$root/scripts/migrate-native-backend.sh" "$scratch/work" "$scratch/backend.hcl" "$scratch/evidence" > "$scratch/evidence/migration-proof.log" 2>&1 || stop
+  native local bash "$root/scripts/migrate-native-backend.sh" "$scratch/work" "$scratch/backend.hcl" "$scratch/evidence" >"$scratch/evidence/migration-proof.log" 2>&1 || stop
 else
   # This runner receives HCL only: no prior .terraform, backend metadata, local
   # state, plan or artifact is copied from the migration job.
   stage=fresh-initialize
-  native local timeout --kill-after=10s 120 tofu -chdir="$scratch/work" init -input=false -lockfile=readonly -no-color -backend-config="$scratch/backend.hcl" > "$scratch/evidence/fresh-init.log" 2>&1 || stop
+  native local timeout --kill-after=10s 120 tofu -chdir="$scratch/work" init -input=false -lockfile=readonly -no-color -backend-config="$scratch/backend.hcl" >"$scratch/evidence/fresh-init.log" 2>&1 || stop
 fi
 stage=capture
-native local timeout 30 tofu -chdir="$scratch/work" state pull > "$scratch/evidence/state.json" 2> "$scratch/evidence/pull.log" || stop
+native local timeout 30 tofu -chdir="$scratch/work" state pull >"$scratch/evidence/state.json" 2>"$scratch/evidence/pull.log" || stop
 jq -e --slurpfile source "$scratch/source.json" '.serial>=$source[0].serial and (del(.serial))==($source[0]|del(.serial))' "$scratch/evidence/state.json" >/dev/null 2>&1 || stop
 stage=recovery-package
-bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$scratch/evidence/state.json" "$scratch/configuration.json" "$OUTPUT_DIR/state" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$scratch/evidence/package.log" 2>&1 || stop
+bash "$root/scripts/prepare-state-recovery-package.sh" "$root" "$scratch/evidence/state.json" "$scratch/configuration.json" "$OUTPUT_DIR/state" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$scratch/evidence/package.log" 2>&1 || stop
 stage=lock
-native provider bash "$root/scripts/prove-native-state-lock.sh" "$scratch/work" "$scratch/evidence" > "$scratch/evidence/lock.log" 2>&1 || stop
+native provider bash "$root/scripts/prove-native-state-lock.sh" "$scratch/work" "$scratch/evidence" >"$scratch/evidence/lock.log" 2>&1 || stop
 stage=provider-convergence
-native provider timeout --kill-after=10s 120 tofu -chdir="$scratch/work" plan -lock-timeout=0s -detailed-exitcode -input=false -no-color > "$scratch/evidence/provider-plan.log" 2>&1 || stop
+native provider timeout --kill-after=10s 120 tofu -chdir="$scratch/work" plan -lock-timeout=0s -detailed-exitcode -input=false -no-color >"$scratch/evidence/provider-plan.log" 2>&1 || stop
 unset root_token parent

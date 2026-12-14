@@ -10,9 +10,9 @@ jq -cn --arg issuer "$issuer" --slurpfile keys "$root/scripts/tests/fixtures/wit
   {discovery:{issuer:$issuer,jwks_uri:($issuer+"/keys"),authorization_endpoint:"",
     response_types_supported:["id_token"],subject_types_supported:["public"],
     id_token_signing_alg_values_supported:["RS256","ES256","ES384"]},
-   jwks:{keys:[$keys[0][0]]}}' > "$scratch/valid.json"
+   jwks:{keys:[$keys[0][0]]}}' >"$scratch/valid.json"
 
-cat > "$scratch/bin/curl" <<'CURL'
+cat >"$scratch/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $1 == --disable && $2 == --config && $3 == - ]]
@@ -124,7 +124,7 @@ chmod +x "$scratch/bin/curl"
 run() {
   local scenario=$1
   shift
-  : > "$scratch/requests"
+  : >"$scratch/requests"
   local account=11111111111111111111111111111111 parent=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   local digest
   digest=$(printf '%s' "$account" | shasum -a 256)
@@ -133,14 +133,23 @@ run() {
     CLOUDFLARE_WITNESS_ACCOUNT_ID=$account CLOUDFLARE_WITNESS_ACCESS_KEY_ID=$parent \
     WITNESS_ACCOUNT_SHA256=${digest%% *} \
     CLOUDFLARE_WITNESS_DISCOVERY_TOKEN=fixture-r2-parent-credential WITNESS_RUN_STAMP=7654321.1 \
-    PATH="$scratch/bin:$PATH" bash "$root/scripts/witness-discovery-object-store.sh" "$@" > "$scratch/out" 2> "$scratch/error"
+    PATH="$scratch/bin:$PATH" bash "$root/scripts/witness-discovery-object-store.sh" "$@" >"$scratch/out" 2>"$scratch/error"
 }
 
-run upload upload "$issuer" "$scratch/valid.json" || { cat "$scratch/error" >&2; exit 1; }
+run upload upload "$issuer" "$scratch/valid.json" || {
+  cat "$scratch/error" >&2
+  exit 1
+}
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery\nPUT jwks' ]]
-run owned cleanup || { cat "$scratch/error" >&2; exit 1; }
+run owned cleanup || {
+  cat "$scratch/error" >&2
+  exit 1
+}
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nDELETE discovery\nHEAD jwks\nDELETE jwks' ]]
-run absent cleanup || { cat "$scratch/error" >&2; exit 1; }
+run absent cleanup || {
+  cat "$scratch/error" >&2
+  exit 1
+}
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nDELETE discovery\nHEAD jwks' ]]
 if run foreign cleanup; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nHEAD jwks\nDELETE jwks' ]]
@@ -150,16 +159,25 @@ if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 
 [[ ! -s $scratch/requests ]]
 if run wrong-account upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ ! -s $scratch/requests ]]
-run empty census || { cat "$scratch/error" >&2; exit 1; }
+run empty census || {
+  cat "$scratch/error" >&2
+  exit 1
+}
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
 if run occupied census; then exit 1; fi
 if run truncated census; then exit 1; fi
 if run incomplete census; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
-run staged census-staged || { cat "$scratch/error" >&2; exit 1; }
+run staged census-staged || {
+  cat "$scratch/error" >&2
+  exit 1
+}
 if run extra census-staged; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
-run verified verify-staged "$issuer" "$scratch/valid.json" || { cat "$scratch/error" >&2; exit 1; }
+run verified verify-staged "$issuer" "$scratch/valid.json" || {
+  cat "$scratch/error" >&2
+  exit 1
+}
 [[ $(cat "$scratch/requests") == $'issue\nGET discovery\nGET jwks' ]]
 if run wrong-bytes verify-staged "$issuer" "$scratch/valid.json"; then exit 1; fi
 if run wrong-mime verify-staged "$issuer" "$scratch/valid.json"; then exit 1; fi

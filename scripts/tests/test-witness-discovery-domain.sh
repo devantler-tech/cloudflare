@@ -12,12 +12,12 @@ trial_run=123456790
 mkdir -p "$fixture/root/.github" "$fixture/root/recovery" "$fixture/bin" "$fixture/custody"
 cp -R "$root/scripts" "$fixture/root/scripts"
 age-keygen -o "$fixture/identity" 2>/dev/null
-age-keygen -y "$fixture/identity" > "$fixture/root/.github/dns-recovery-recipient.txt"
+age-keygen -y "$fixture/identity" >"$fixture/root/.github/dns-recovery-recipient.txt"
 jq -n --arg account "$account" '
   {account_id:$account,zone_name:"example.invalid",account_tokens:{},dns_records:{},r2_lifecycle_rules:{},
     r2_buckets:{"cloudflare-bootstrap-state":{jurisdiction:"default"},
       "world-at-ruin-witness-discovery":{jurisdiction:"default",storage_class:"Standard"}}}
-' > "$fixture/configuration.json"
+' >"$fixture/configuration.json"
 jq -n --arg account "$account" --arg domain "${issuer#https://}" '
   {version:4,terraform_version:"1.12.6",serial:12,lineage:"11111111-2222-3333-4444-555555555555",outputs:{},
     resources:[
@@ -27,20 +27,20 @@ jq -n --arg account "$account" --arg domain "${issuer#https://}" '
        instances:[{index_key:"world-at-ruin-witness-discovery",schema_version:0,attributes:{
          account_id:$account,bucket_name:"world-at-ruin-witness-discovery",enabled:false,
          jurisdiction:"default",id:"fixture",bucket_id:"fixture",domain:$domain}}]}]}
-' > "$fixture/baseline.json"
+' >"$fixture/baseline.json"
 cp "$fixture/baseline.json" "$fixture/live.json"
-printf 'false\n' > "$fixture/visible"
+printf 'false\n' >"$fixture/visible"
 bash "$root/scripts/prepare-state-recovery-package.sh" "$fixture/root" "$fixture/baseline.json" \
   "$fixture/configuration.json" "$fixture/root/recovery/backend-source" "$source" 123456700 2026-01-01T00:00:00Z >/dev/null
 cp -R "$fixture/root/recovery/backend-source" "$fixture/custody/recovery"
 digest=$(shasum -a 256 "$fixture/custody/recovery/manifest.json")
 jq -n --arg source "$source" --arg digest "${digest%% *}" '
   {kind:"cloudflare-portal-journal-custody",schemaVersion:1,sourceCommit:$source,sourceRun:"123456788",retainedManifestSha256:$digest}
-' > "$fixture/custody/receipt.json"
+' >"$fixture/custody/receipt.json"
 
 # Keep real package validation, source and checkpoint admission, plan checks
 # and capture. The fixture supplies only the network and native runtime seam.
-cat >> "$fixture/root/scripts/r2-protected-backend.sh" <<'SH'
+cat >>"$fixture/root/scripts/r2-protected-backend.sh" <<'SH'
 portal_journal_get_state_object() {
   [[ $1 == "$account" && $2 == "$scratch/session.json" ]] || return 1
   cp "$FIXTURE_DIR/live.json" "$3"
@@ -120,7 +120,7 @@ native() {
 }
 SH
 
-cat > "$fixture/bin/tool" <<'SH'
+cat >"$fixture/bin/tool" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 case ${0##*/} in
@@ -163,7 +163,10 @@ for command in gh git findmnt mktemp; do ln -s tool "$fixture/bin/$command"; don
 real_mktemp=$(command -v mktemp)
 execute() {
   local phase=$1 destination=$2 mode=${3:-normal} confirmation=RUN_WITNESS_DISCOVERY run=$trial_run
-  if [[ $phase == recover ]]; then confirmation=RECOVER_WITNESS_DISCOVERY; run=123456791; fi
+  if [[ $phase == recover ]]; then
+    confirmation=RECOVER_WITNESS_DISCOVERY
+    run=123456791
+  fi
   FIXTURE_MODE=$mode FIXTURE_DIR=$fixture FIXTURE_ISSUER=$issuer FIXTURE_REAL_MKTEMP=$real_mktemp \
     GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_REF=refs/heads/main \
     GITHUB_REF_PROTECTED=${FIXTURE_REF_PROTECTED:-true} GITHUB_ACTOR=devantler GITHUB_ACTOR_ID=${FIXTURE_ACTOR_ID:-26203420} \
@@ -173,9 +176,12 @@ execute() {
     CLOUDFLARE_API_TOKEN=fixture-cloudflare-token CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$(cat "$fixture/configuration.json")" \
     OUTPUT_DIR="$fixture/$destination" WITNESS_ISSUER=$issuer WITNESS_RECOVERY_RUN=$trial_run \
     WITNESS_RUN_RECEIPT="$fixture/checkpoint/witness-checkpoint.json" PATH="$fixture/bin:$PATH" \
-    bash "$fixture/root/scripts/apply-witness-discovery-domain.sh" "$phase" > "$fixture/receipt.out" 2> "$fixture/error"
+    bash "$fixture/root/scripts/apply-witness-discovery-domain.sh" "$phase" >"$fixture/receipt.out" 2>"$fixture/error"
 }
-require_success() { execute "$@" || { cat "$fixture/error" >&2; exit 1; }; }
+require_success() { execute "$@" || {
+  cat "$fixture/error" >&2
+  exit 1
+}; }
 
 if FIXTURE_REF_PROTECTED=false execute checkpoint unprotected; then exit 1; fi
 grep -Fxq 'WITNESS_DISCOVERY_DOMAIN=UNVERIFIED stage=dispatch' "$fixture/error"
@@ -204,7 +210,7 @@ if execute recover locked orphaned-lock; then exit 1; fi
 [[ $(cat "$fixture/visible") == true && ! -e $fixture/compensations ]]
 require_success recover recovered
 [[ $(cat "$fixture/visible") == false && $(cat "$fixture/applies") == $'true\nfalse\ntrue' &&
-  $(cat "$fixture/compensations") == false ]]
+$(cat "$fixture/compensations") == false ]]
 cmp -s "$fixture/live.json" "$fixture/baseline.json"
 jq -e --arg issuer "$issuer" '.issuer==$issuer and .stamp=="123456790.1"' "$fixture/recovered/recovery-context.json" >/dev/null
 [[ -f $fixture/recovered/after/state.json.age ]]

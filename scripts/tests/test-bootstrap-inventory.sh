@@ -5,9 +5,9 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/bin"
 age-keygen -pq -o "$scratch/key" 2>/dev/null
-age-keygen -y "$scratch/key" > "$scratch/recipient"
+age-keygen -y "$scratch/key" >"$scratch/recipient"
 actual_age=$(command -v age)
-cat > "$scratch/bin/age" <<'AGE'
+cat >"$scratch/bin/age" <<'AGE'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ $FIXTURE_CASE == encryption-failed && " $* " == *'/inventory.age '* ]]; then
@@ -16,7 +16,7 @@ fi
 exec "$FIXTURE_AGE" "$@"
 AGE
 chmod +x "$scratch/bin/age"
-cat > "$scratch/bin/curl" <<'STUB'
+cat >"$scratch/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ -z ${CLOUDFLARE_API_TOKEN:-} && $1 == --disable ]]
@@ -154,13 +154,13 @@ run_case() {
   local case_dir="$scratch/$scenario"
   mkdir "$case_dir"
   cp "$scratch/recipient" "$case_dir/recipient"
-  : > "$case_dir/calls"
+  : >"$case_dir/calls"
   case "$scenario" in
     wrong-ref) ref=refs/heads/other ;;
     wrong-actor) actor=other ;;
     rerun) attempt=2 ;;
     disabled) confirmation='' ;;
-    extra-recipient) printf 'unterminated' >> "$case_dir/recipient" ;;
+    extra-recipient) printf 'unterminated' >>"$case_dir/recipient" ;;
     existing-output) mkdir "$case_dir/out" ;;
     absent-token) credential='' ;;
     invalid-token) credential=$'AAAAAAAAAAAAAAAAAAAA\nheader="injected"' ;;
@@ -170,10 +170,14 @@ run_case() {
     GITHUB_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa GITHUB_RUN_ATTEMPT="$attempt" CONFIRMATION="$confirmation" \
     CLOUDFLARE_API_TOKEN="$credential" \
     RECIPIENT_FILE="$case_dir/recipient" OUTPUT_DIR="$case_dir/out" \
-    bash "$repo_root/scripts/export-bootstrap-inventory.sh" > "$case_dir/log" 2>&1 || rc=$?
-  [[ $rc == "$expected" ]] || { printf 'FAIL %s: exit %s\n' "$scenario" "$rc"; exit 1; }
+    bash "$repo_root/scripts/export-bootstrap-inventory.sh" >"$case_dir/log" 2>&1 || rc=$?
+  [[ $rc == "$expected" ]] || {
+    printf 'FAIL %s: exit %s\n' "$scenario" "$rc"
+    exit 1
+  }
   if grep -Eq 'AAAAAAAAAAAA|111111111111|222222222222|PRIVATE_FIXTURE_|Authorization:' "$case_dir/log"; then
-    printf 'FAIL %s: private log material\n' "$scenario"; exit 1
+    printf 'FAIL %s: private log material\n' "$scenario"
+    exit 1
   fi
   if [[ "$expected" == 0 ]]; then
     grep -qx 'BOOTSTRAP_INVENTORY=ENCRYPTED_READS' "$case_dir/log"
@@ -194,28 +198,73 @@ run_case() {
           .list_observation.name=="fixture-bucket" and .list_observation.jurisdiction=="default" and
           .list_observation.location=="weur" and .list_observation.storage_class=="Standard" and
           (.metadata|has("jurisdiction")|not) and (.metadata|has("location")|not) and
-          (.metadata|has("storage_class")|not)' >/dev/null || { printf 'FAIL %s: list metadata was not retained\n' "$scenario"; exit 1; }
+          (.metadata|has("storage_class")|not)' >/dev/null || {
+        printf 'FAIL %s: list metadata was not retained\n' "$scenario"
+        exit 1
+      }
     fi
-    if grep -Rq PRIVATE_FIXTURE_ "$case_dir/out"; then echo 'FAIL: plaintext artifact'; exit 1; fi
+    if grep -Rq PRIVATE_FIXTURE_ "$case_dir/out"; then
+      echo 'FAIL: plaintext artifact'
+      exit 1
+    fi
   else
     grep -qx 'BOOTSTRAP_INVENTORY=UNVERIFIED' "$case_dir/log"
     [[ ! -e "$case_dir/out" || $scenario == existing-output ]]
   fi
   local expected_reason='' expected_http=''
   case "$scenario" in
-    page-budget) grep -q 'cursor=page100$' "$case_dir/calls"; ! grep -q 'cursor=page101' "$case_dir/calls" ;;
-    lifecycle-null-result) expected_reason=lifecycle-object; expected_http=200 ;;
-    bad-lifecycle) expected_reason=lifecycle-rules; expected_http=200 ;;
-    lifecycle-invalid-rule) expected_reason=lifecycle-rule; expected_http=200 ;;
-    lifecycle-null-prefix|lifecycle-numeric-prefix) expected_reason=lifecycle-rule-prefix; expected_http=200 ;;
-    lifecycle-missing-conditions) expected_reason=lifecycle-rule-conditions; expected_http=200 ;;
-    bucket-http-denied) expected_reason=provider-http; expected_http=403 ;;
-    bucket-malformed-envelope) expected_reason=provider-envelope; expected_http=200 ;;
-    bucket-missing-total) expected_reason=bucket-total; expected_http=200 ;;
-    bucket-page-size-type|bucket-page-size-negative|bucket-page-size-fraction|bucket-page-size-overflow|bucket-page-size-short) expected_reason=bucket-page-size; expected_http=200 ;;
-    bucket-result-overflow) expected_reason=bucket-result-bound; expected_http=200 ;;
-    bucket-status-private) expected_reason=provider-status; expected_http=none ;;
-    bucket-transport-failure) expected_reason=provider-transport; expected_http=none ;;
+    page-budget)
+      grep -q 'cursor=page100$' "$case_dir/calls"
+      ! grep -q 'cursor=page101' "$case_dir/calls"
+      ;;
+    lifecycle-null-result)
+      expected_reason=lifecycle-object
+      expected_http=200
+      ;;
+    bad-lifecycle)
+      expected_reason=lifecycle-rules
+      expected_http=200
+      ;;
+    lifecycle-invalid-rule)
+      expected_reason=lifecycle-rule
+      expected_http=200
+      ;;
+    lifecycle-null-prefix | lifecycle-numeric-prefix)
+      expected_reason=lifecycle-rule-prefix
+      expected_http=200
+      ;;
+    lifecycle-missing-conditions)
+      expected_reason=lifecycle-rule-conditions
+      expected_http=200
+      ;;
+    bucket-http-denied)
+      expected_reason=provider-http
+      expected_http=403
+      ;;
+    bucket-malformed-envelope)
+      expected_reason=provider-envelope
+      expected_http=200
+      ;;
+    bucket-missing-total)
+      expected_reason=bucket-total
+      expected_http=200
+      ;;
+    bucket-page-size-type | bucket-page-size-negative | bucket-page-size-fraction | bucket-page-size-overflow | bucket-page-size-short)
+      expected_reason=bucket-page-size
+      expected_http=200
+      ;;
+    bucket-result-overflow)
+      expected_reason=bucket-result-bound
+      expected_http=200
+      ;;
+    bucket-status-private)
+      expected_reason=provider-status
+      expected_http=none
+      ;;
+    bucket-transport-failure)
+      expected_reason=provider-transport
+      expected_http=none
+      ;;
   esac
   if [[ -n $expected_reason ]]; then
     if ! grep -qx "INVENTORY_FAILURE=$expected_reason" "$case_dir/log" ||
@@ -225,7 +274,7 @@ run_case() {
     fi
   fi
   case "$scenario" in
-    wrong-ref|wrong-actor|rerun|disabled|extra-recipient|existing-output|absent-token|invalid-token) [[ ! -s "$case_dir/calls" ]] ;;
+    wrong-ref | wrong-actor | rerun | disabled | extra-recipient | existing-output | absent-token | invalid-token) [[ ! -s "$case_dir/calls" ]] ;;
   esac
 }
 run_case valid 0

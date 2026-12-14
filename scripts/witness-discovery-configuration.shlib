@@ -1,7 +1,7 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # Pure input handling for the protected publication and retirement plans.
-# shellcheck source=scripts/r2-backend-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend-common.sh"
+# shellcheck source=scripts/r2-backend-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend-common.shlib"
 
 # The caller first authenticates the retained configuration through the
 # protected backend path. Derive public settings from that private baseline
@@ -9,7 +9,7 @@ source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend
 witness_trial_configuration() {
   local operation=$1 file=$2 name=world-at-ruin-witness-discovery
   [[ $operation == publish || $operation == retire ]] || return 1
-  [[ -f $file && -s $file && ! -L $file && $(wc -c < "$file") -le 8388608 ]] || return 1
+  [[ -f $file && -s $file && ! -L $file && $(wc -c <"$file") -le 8388608 ]] || return 1
   state_unique_json "$file" && reviewed_buckets "$file" || return 1
   jq -e --arg name "$name" '.r2_buckets|has($name)' "$file" >/dev/null 2>&1 || return 1
   if [[ $operation == publish ]]; then
@@ -29,7 +29,7 @@ witness_trial_managed_issuer() {
     public) enabled=true ;;
     *) return 1 ;;
   esac
-  [[ -f $file && -s $file && ! -L $file && $(wc -c < "$file") -le 32768 ]] || return 1
+  [[ -f $file && -s $file && ! -L $file && $(wc -c <"$file") -le 32768 ]] || return 1
   state_unique_json "$file" || return 1
   jq -er --argjson enabled "$enabled" '
     select(.success==true and (.errors==null or .errors==[]) and .result.enabled==$enabled)
@@ -45,7 +45,7 @@ witness_trial_state_metadata() (
   set -o pipefail
   local root=$1 account=$2 issuer=$3 file=$4 filter metadata digest
   [[ $account =~ ^[a-f0-9]{32}$ && $issuer =~ ^https://pub-[0-9a-f]{32}\.r2\.dev$ ]] || return 1
-  [[ -f $file && -s $file && ! -L $file && $(wc -c < "$file") -le 16777216 ]] || return 1
+  [[ -f $file && -s $file && ! -L $file && $(wc -c <"$file") -le 16777216 ]] || return 1
   state_unique_json "$file" || return 1
   filter="$root/scripts/inspect-witness-discovery-state.jq"
   metadata=$(jq -ce --arg account "$account" --arg domain "${issuer#https://}" \

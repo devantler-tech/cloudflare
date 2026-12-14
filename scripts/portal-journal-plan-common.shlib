@@ -1,16 +1,16 @@
-#!/usr/bin/env bash
-# shellcheck source=scripts/r2-backend-common.sh
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend-common.sh"
+# shellcheck shell=bash
+# shellcheck source=scripts/r2-backend-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend-common.shlib"
 
 # Each reviewed bucket addition has a fixed profile: its declaration, its
 # jurisdiction and the number of resources its plan creates. The portal
 # journal's name is private. The recovery and witness buckets have fixed names.
 bucket_profile() { [[ ${1:-} == portal-journal || ${1:-} == platform-recovery || ${1:-} == witness-discovery ]]; }
 bucket_profile_jurisdiction() {
-  case ${1:-} in portal-journal) printf eu ;; platform-recovery|witness-discovery) printf default ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal) printf eu ;; platform-recovery | witness-discovery) printf default ;; *) return 1 ;; esac
 }
 bucket_profile_creates() {
-  case ${1:-} in portal-journal|witness-discovery) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal | witness-discovery) printf 2 ;; platform-recovery) printf 1 ;; *) return 1 ;; esac
 }
 bucket_profile_name() {
   local profile=$1 private=${2:-}
@@ -60,7 +60,7 @@ bucket_provision_plan() {
       jq -se --arg account "$account" --arg operation provision \
         -f "$root/scripts/check-witness-discovery-plan.jq" "$plan"
       ;;
-    portal-journal|platform-recovery)
+    portal-journal | platform-recovery)
       jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" \
         -f "$root/scripts/check-portal-journal-plan.jq" "$plan"
       ;;

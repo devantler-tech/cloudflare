@@ -5,8 +5,8 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 mkdir "$scratch/parse"
 expression=$(jq -nr --arg path "$root/.github/workflows/state-backend-proof.yaml" '"jsonencode(yamldecode(file("+($path|tojson)+")))"')
-printf '%s\n' "$expression" | tofu -chdir="$scratch/parse" console -no-color > "$scratch/encoded.json"
-jq -r . "$scratch/encoded.json" > "$scratch/workflow.json"
+printf '%s\n' "$expression" | tofu -chdir="$scratch/parse" console -no-color >"$scratch/encoded.json"
+jq -r . "$scratch/encoded.json" >"$scratch/workflow.json"
 jq -e '
   (.on|keys)==["workflow_dispatch"] and .permissions=={contents:"read"} and
   .concurrency=={group:"cloudflare-bootstrap-migration","cancel-in-progress":false} and
@@ -34,7 +34,7 @@ for scenario in ref actor repository event attempt confirmation runner; do
       runner) RUNNER_ENVIRONMENT=self-hosted ;;
     esac
     rc=0
-    bash "$root/scripts/verify-state-backend.sh" "$root" > "$scratch/refusal" 2>&1 || rc=$?
+    bash "$root/scripts/verify-state-backend.sh" "$root" >"$scratch/refusal" 2>&1 || rc=$?
     [[ $rc == 2 ]]
     grep -qx 'CLOUDFLARE_STATE_BACKEND=UNVERIFIED stage=dispatch' "$scratch/refusal"
   )

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
-# shellcheck source=scripts/portal-journal-apply-common.sh
-source "$root/scripts/portal-journal-apply-common.sh"
+# shellcheck source=scripts/portal-journal-apply-common.shlib
+source "$root/scripts/portal-journal-apply-common.shlib"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 
@@ -322,7 +322,10 @@ verify_capture() {
   age -d -i "$scratch/identity" "$capture/configuration.json.age" | cmp -s "$configuration" -
 }
 
-run_phase applied apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase applied apply "$receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/applied/before" "$scratch/before.json" "$scratch/original.json"
@@ -331,8 +334,14 @@ verify_capture "$scratch/applied/after" "$scratch/after.json" "$scratch/desired.
 require_refusal() {
   local stage=$1
   shift
-  if run_phase "$@"; then printf 'FAIL: admitted %s\n' "$1" >&2; exit 1; fi
-  grep -qx "CLOUDFLARE_PORTAL_JOURNAL_APPLY=UNVERIFIED stage=$stage" "$scratch/run.out" || { cat "$scratch/run.out" >&2; exit 1; }
+  if run_phase "$@"; then
+    printf 'FAIL: admitted %s\n' "$1" >&2
+    exit 1
+  fi
+  grep -qx "CLOUDFLARE_PORTAL_JOURNAL_APPLY=UNVERIFIED stage=$stage" "$scratch/run.out" || {
+    cat "$scratch/run.out" >&2
+    exit 1
+  }
 }
 require_no_apply() {
   if grep -q '^apply ' "$scratch/native-calls"; then
@@ -355,14 +364,20 @@ require_no_apply
 require_refusal retained-state mismatched-raw apply "$receipt" "$scratch/before.json"
 require_no_apply
 # Check results in another order are the same state; a changed result is not.
-run_phase reordered-checks apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase reordered-checks apply "$receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/reordered-checks/before" "$scratch/before.json" "$scratch/original.json"
 verify_capture "$scratch/reordered-checks/after" "$scratch/after.json" "$scratch/desired.json"
 require_refusal retained-state changed-check apply "$receipt" "$scratch/before.json"
 require_no_apply
-run_phase raw-custody apply "$receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase raw-custody apply "$receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/raw-custody/before" "$scratch/before.json" "$scratch/original.json"
@@ -374,11 +389,17 @@ require_refusal result-capture corrupt-unsaved-result apply "$receipt" "$scratch
 [[ ! -e $scratch/corrupt-unsaved-result/unsaved/manifest.json ]]
 verify_capture "$scratch/corrupt-unsaved-result/after" "$scratch/before.json" "$scratch/desired.json"
 
-run_phase recovered recover "$receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase recovered recover "$receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
-run_phase reordered-recovery recover "$receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase reordered-recovery recover "$receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 require_refusal recovered-state wrong-recovery recover "$receipt" "$scratch/stale.json"
@@ -415,7 +436,10 @@ refresh_proposal() {
 }
 refresh_proposal 1
 recovery_receipt=$(state_hash "$manifest")
-run_phase recovery-applied apply "$recovery_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase recovery-applied apply "$recovery_receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 if grep -q 'r2/buckets/fixture-portal-journal' "$scratch/provider-calls"; then
@@ -425,7 +449,10 @@ fi
 verify_capture "$scratch/recovery-applied/after" "$scratch/after.json" "$scratch/desired.json"
 # A receipt for the journal profile cannot be reused for the recovery bucket.
 require_refusal plan-receipt journal-receipt apply "$receipt" "$scratch/before.json"
-run_phase recovery-recovered recover "$recovery_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase recovery-recovered recover "$recovery_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/recovery-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
@@ -451,11 +478,17 @@ refresh_proposal 2
 witness_receipt=$(state_hash "$manifest")
 require_refusal plan-receipt journal-as-witness apply "$receipt" "$scratch/before.json"
 require_no_apply
-run_phase witness-applied apply "$witness_receipt" "$scratch/before.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase witness-applied apply "$witness_receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/witness-applied/after" "$scratch/after.json" "$scratch/desired.json"
-run_phase witness-recovered recover "$witness_receipt" "$scratch/after.json" || { cat "$scratch/run.out" >&2; exit 1; }
+run_phase witness-recovered recover "$witness_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
 grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
 require_no_apply
 verify_capture "$scratch/witness-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"

@@ -27,8 +27,8 @@ trap 'exit 2' INT TERM
   ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/portal-journal-plan.yaml@refs/heads/main &&
   ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{5,15}$ ]] || stop
 root=$1
-# shellcheck source=scripts/portal-journal-plan-common.sh
-source "$root/scripts/portal-journal-plan-common.sh"
+# shellcheck source=scripts/portal-journal-plan-common.shlib
+source "$root/scripts/portal-journal-plan-common.shlib"
 
 stage=configuration
 profile=${R2_BUCKET_PROFILE:-}
