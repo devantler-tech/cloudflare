@@ -109,7 +109,9 @@ if [[ $mode == admit ]]; then
     set -o noclobber
     cat "$scratch/authorization.json" >"$authorization"
   ) || fail authorization-output
-  printf 'sha256=%s\n' "$(state_hash "$authorization")" >>"$GITHUB_OUTPUT"
+  authorization_sha=$(state_hash "$authorization") || fail authorization-digest
+  [[ $authorization_sha =~ ^[a-f0-9]{64}$ ]] || fail authorization-digest
+  printf 'sha256=%s\n' "$authorization_sha" >>"$GITHUB_OUTPUT"
   printf '%s\n' 'PORTAL_REHEARSAL_ISSUER=AUTHORIZED'
   exit 0
 fi

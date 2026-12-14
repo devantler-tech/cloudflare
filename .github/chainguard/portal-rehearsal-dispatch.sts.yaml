@@ -7,8 +7,6 @@ claim_pattern:
   repository_id: "494599576"
   ref: refs/heads/main
   ref_protected: "true"
-  job_workflow_ref: devantler-tech/platform/\.github/workflows/verify-paired-portal-restore-fixture\.yaml@refs/heads/main
-repositories:
-  - cloudflare
+  workflow_ref: '^devantler-tech/platform/\.github/workflows/verify-paired-portal-restore-fixture\.yaml@refs/heads/main$'
 permissions:
   actions: write

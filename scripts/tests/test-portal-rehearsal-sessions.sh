@@ -6,6 +6,9 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 base=$(mktemp -d)
 trap 'rm -rf -- "$base"' EXIT
+unset CLOUDFLARE_API_TOKEN
+export ISSUER_SYSTEM_SHASUM
+ISSUER_SYSTEM_SHASUM=$(command -v shasum)
 export ISSUER_TEST="$base" RUNNER_TEMP="$base/runner"
 export GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main GITHUB_REF_PROTECTED=true
 export GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR='botantler-1[bot]' GITHUB_ACTOR_ID=185060876
@@ -20,6 +23,19 @@ export ISSUER_FIXTURE_ACCOUNT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export ISSUER_FIXTURE_BUCKET=fictional-recovery-journal
 export PATH="$base/bin:$PATH"
 mkdir -p "$base/bin" "$base/request" "$RUNNER_TEMP"
+cp .github/chainguard/portal-rehearsal-dispatch.sts.yaml "$base/dispatch-policy.yaml"
+printf 'jsonencode(yamldecode(file("dispatch-policy.yaml")))\n' |
+  env -i PATH="$PATH" CHECKPOINT_DISABLE=1 tofu -chdir="$base" console -no-color |
+  jq -e --arg workflow 'devantler-tech/platform/.github/workflows/verify-paired-portal-restore-fixture.yaml@refs/heads/main' '
+    fromjson | . as $policy |
+    keys==["claim_pattern","issuer","permissions","subject"] and
+    .issuer=="https://token.actions.githubusercontent.com" and .subject=="repo:devantler-tech/platform:environment:prod" and
+    .permissions=={actions:"write"} and
+    (.claim_pattern | keys==["ref","ref_protected","repository_id","repository_owner_id","workflow_ref"] and
+      .ref=="refs/heads/main" and .ref_protected=="true" and .repository_id=="494599576" and .repository_owner_id=="178524219") and
+    ($workflow|test($policy.claim_pattern.workflow_ref)) and
+    (($workflow+"-other")|test($policy.claim_pattern.workflow_ref)|not)
+  ' >/dev/null
 : >"$GITHUB_OUTPUT"
 : >"$base/provider-calls"
 jq -n --arg run "$PLATFORM_RUN" '
@@ -143,6 +159,16 @@ esac
 STUB
 chmod +x "$base/bin/curl"
 
+cat >"$base/bin/shasum" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ${ISSUER_SCENARIO:-} == missing-digest && ${!#} == "$RUNNER_TEMP/portal-rehearsal-authorization.json" ]]; then
+  exit 1
+fi
+exec "$ISSUER_SYSTEM_SHASUM" "$@"
+STUB
+chmod +x "$base/bin/shasum"
+
 bash scripts/issue-portal-rehearsal-sessions.sh admit >"$base/admit.log"
 grep -qx 'PORTAL_REHEARSAL_ISSUER=AUTHORIZED' "$base/admit.log"
 [[ ! -s $base/provider-calls ]]
@@ -182,5 +208,12 @@ jq '.sender.type="User"' "$GITHUB_EVENT_PATH" >"$base/wrong-sender.json"
 GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts/issue-portal-rehearsal-sessions.sh issue
 jq '.sender.id=296234498' "$GITHUB_EVENT_PATH" >"$base/wrong-sender.json"
 GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts/issue-portal-rehearsal-sessions.sh issue
+
+unset CLOUDFLARE_API_TOKEN
+mkdir "$base/missing-digest"
+: >"$base/missing-digest-output"
+RUNNER_TEMP="$base/missing-digest" GITHUB_OUTPUT="$base/missing-digest-output" ISSUER_SCENARIO=missing-digest \
+  expect_refusal authorization-digest bash scripts/issue-portal-rehearsal-sessions.sh admit
+[[ ! -s $base/missing-digest-output ]]
 
 printf '%s\n' 'PASS: protected rehearsal admission, exact EU session privileges, encrypted output and run binding.'
