@@ -352,6 +352,12 @@ guarded apply** from `main` at that merged revision:
 1. `mode=plan`, confirmation `PLAN_DNS`. This changes nothing.
 2. `mode=apply`, confirmation `APPLY_DNS`, after reading the plan's summary.
 
+For the paired portal rehearsal prerequisite, select `scope=portal-rehearsal`
+for both dispatches. This scope admits only the Apple verification record's TTL
+correction to 3600 seconds. A bot-management refresh is allowed only when the
+provider has no bot-management change to apply. Both post-apply checks require a
+plan with zero changes and zero drift before the recovery checkpoint is retained.
+
 Both runs work against the authoritative R2 state through a 15-minute storage
 session derived from the existing `CLOUDFLARE_API_TOKEN`; the configuration
 comes from `CLOUDFLARE_BOOTSTRAP_CONFIGURATION`. The live state must still be
