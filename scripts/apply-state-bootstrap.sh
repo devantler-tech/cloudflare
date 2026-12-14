@@ -53,8 +53,9 @@ cleanup() {
         cp "$scratch/$file" "$scratch/diagnostics/${file//\//-}" || true
       fi
     done
-    tar -czf "$scratch/diagnostics.tar.gz" -C "$scratch/diagnostics" . 2>/dev/null &&
+    if tar -czf "$scratch/diagnostics.tar.gz" -C "$scratch/diagnostics" . 2>/dev/null; then
       age -r "$recipient" -o "$OUTPUT_DIR/diagnostics.tar.gz.age" "$scratch/diagnostics.tar.gz" 2>/dev/null || true
+    fi
   fi
   rm -rf "$scratch"
 }

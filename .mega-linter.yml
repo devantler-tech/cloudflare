@@ -1,4 +1,6 @@
 ---
 FLAVOR_SUGGESTIONS: false
 BASH_SHFMT_ARGUMENTS: [-i, "2", -ci]
+# Use the Go version required by go.mod when the image bundles an older patch.
+GO_GOLANGCI_LINT_CLI_EXECUTABLE: [env, GOTOOLCHAIN=auto, golangci-lint]
 SPELL_CSPELL_ARGUMENTS: --no-show-suggestions

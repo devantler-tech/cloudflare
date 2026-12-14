@@ -75,7 +75,7 @@ bucket_request() {
 }
 protected_backend_bind "$root" "$scratch" "$account" "$root_token"
 stage=session
-protected_backend_session || stop
+protected_backend_session object-read-write || stop
 stage=initialize
 protected_backend_initialize || stop
 mkdir -m 700 -- "$OUTPUT_DIR" || stop
