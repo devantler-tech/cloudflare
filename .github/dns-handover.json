@@ -1,3 +1,28 @@
 {
-  "externalDnsHandover": []
+  "externalDnsHandover": [
+    {
+      "type": "CNAME",
+      "name": "ksail.devantler.tech"
+    },
+    {
+      "type": "TXT",
+      "name": "_dmarc.devantler.tech"
+    },
+    {
+      "type": "TXT",
+      "name": "_gh-devantler-tech-o.devantler.tech"
+    },
+    {
+      "type": "TXT",
+      "name": "_github-pages-challenge-devantler.devantler.tech"
+    },
+    {
+      "type": "TXT",
+      "name": "_github-pages-challenge-devantler-tech.devantler.tech"
+    },
+    {
+      "type": "TXT",
+      "name": "_visual-studio-marketplace-devantler.devantler.tech"
+    }
+  ]
 }
