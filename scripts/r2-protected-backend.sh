@@ -56,17 +56,6 @@ native() (
   fi
 )
 tf() { native "$1" timeout --kill-after=10s 240 tofu -chdir="$backend_scratch/work" "${@:2}"; }
-# OpenTofu writes check results in map iteration order, so two reads of one
-# state can list them differently. Compare them in a fixed order; every
-# check result, status and message is still compared.
-canonical_state() {
-  local file=$1
-  [[ -s $file && $(wc -c <"$file") -le 16777216 ]] && state_unique_json "$file" &&
-    jq -ceS 'if (.check_results|type) == "array" then
-        .check_results |= (map(if (.objects|type) == "array" then .objects |= sort_by(.object_addr) else . end)
-          | sort_by(.object_kind, .config_addr))
-      else . end' "$file" 2>/dev/null
-}
 require_same_state() {
   local raw=$1 normalized=$2
   cp -- "$raw" "$backend_scratch/local-state/terraform.tfstate" || return 1

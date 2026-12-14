@@ -156,6 +156,7 @@ case "${curl_args[method]} ${curl_args[url]}" in
       unavailable-state) printf '%s' '<Error>AccessDenied</Error>' >"${curl_args[output]}"; printf 403 ;;
       duplicate-state) printf '%s' '{"serial":2,"serial":3}' >"${curl_args[output]}"; printf 200 ;;
       new-generation) jq '.serial+=1' "$base/state.json" >"${curl_args[output]}"; printf 200 ;;
+      canonical-custody) jq -cS '.' "$base/state.json" >"${curl_args[output]}"; printf 200 ;;
       other-content|serializer-drift) jq '.outputs={changed:{value:"fixture"}}' "$base/state.json" >"${curl_args[output]}"; printf 200 ;;
       unstable-conflict)
         if [[ $(wc -l <"$base/state-calls") -eq 1 ]]; then
@@ -207,7 +208,11 @@ case "${dir##*/} $*" in
     ;;
   'work plan -input=false -no-color -out=portal-journal.tfplan')
     [[ ${CLOUDFLARE_API_TOKEN:-} == synthetic-cloudflare-plan-token && -z ${AWS_SESSION_TOKEN:-} ]]
-    cmp -s "$base/state.json" "$dir/terraform.tfstate"
+    if [[ $(cat "$base/scenario") == canonical-custody ]]; then
+      jq -cS '.' "$base/state.json" | cmp -s - "$dir/terraform.tfstate"
+    else
+      cmp -s "$base/state.json" "$dir/terraform.tfstate"
+    fi
     printf '%s\n' 'synthetic private plan diagnostic'
     ;;
   'work show -json portal-journal.tfplan')
@@ -282,6 +287,12 @@ if ! run_proposal raw-custody; then
 fi
 jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
   "$scratch/result-raw-custody/manifest.json" >/dev/null
+if ! run_proposal canonical-custody; then
+  cat "$scratch/run.out" >&2
+  exit 1
+fi
+jq -e --arg state "$(state_hash "$scratch/state.json")" '.retainedStateSha256==$state' \
+  "$scratch/result-canonical-custody/manifest.json" >/dev/null
 
 # The platform recovery bucket: one default-jurisdiction bucket, no lock. The
 # private journal name input is ignored for this profile.
@@ -362,5 +373,5 @@ for scenario in occupied unavailable-state duplicate-state new-generation other-
     changed-state) grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_PLAN=UNVERIFIED stage=state-changed' "$scratch/run.out" ;;
   esac
 done
-[[ ! -e "$scratch/conflict-accepted" && ! -e "$scratch/conflict-raw-custody" ]]
+[[ ! -e "$scratch/conflict-accepted" && ! -e "$scratch/conflict-raw-custody" && ! -e "$scratch/conflict-canonical-custody" ]]
 printf '%s\n' 'PASS: a new journal yields encrypted evidence only from a read-only state session and an unchanged retained generation.'

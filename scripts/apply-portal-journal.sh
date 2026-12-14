@@ -110,16 +110,21 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   exit 0
 fi
 
-stage='retained-state'
+stage='native-state-read'
 tf state state pull >"$scratch/before.json" 2>/dev/null || stop
+stage='retained-state'
 canonical_state "$scratch/before.json" >"$scratch/before-canonical.json" || stop
 checkpoint="$scratch/before.json"
 use_raw_state=false
-if ! portal_journal_state "$root" "$checkpoint"; then
-  # Authenticate the raw byte representation accepted by the planner. Its
-  # isolated OpenTofu read must agree with the live backend used by apply.
+if [[ $(state_hash "$checkpoint") == "$retained_sha" ]]; then
+  portal_journal_state "$root" "$checkpoint" || stop
+else
+  # Capture the actual backend object when the native read differs in bytes.
+  # Both reads must agree on every state value before a provider write.
+  stage='state-object-read'
   checkpoint="$scratch/before-raw.json"
   portal_journal_get_state_object "$account" "$scratch/session.json" "$checkpoint" || stop
+  stage='retained-state'
   portal_journal_state "$root" "$checkpoint" || stop
   require_same_state "$checkpoint" "$scratch/before-canonical.json" || stop
   use_raw_state=true

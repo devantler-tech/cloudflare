@@ -59,6 +59,22 @@ state_unique_json() {
   jq --stream -n -e '[inputs | if length == 2 then .[0] else .[0][:-1] end] as $paths | ($paths|length)==($paths|unique|length)' "$1" >/dev/null 2>&1 &&
     jq -s -e 'length==1 and (.[0]|type=="object")' "$1" >/dev/null 2>&1
 }
+# OpenTofu can change the order of its check results when it reads the same
+# state. Compare their complete contents in a fixed order.
+canonical_state() {
+  local file=$1
+  [[ -s $file && $(wc -c <"$file") -le 16777216 ]] && state_unique_json "$file" &&
+    jq -ceS 'if (.check_results|type) == "array" then
+        .check_results |= (map(if (.objects|type) == "array" then .objects |= sort_by(.object_addr) else . end)
+          | sort_by(.object_kind, .config_addr))
+      else . end' "$file" 2>/dev/null
+}
+state_canonical_hash() (
+  local digest
+  set -o pipefail
+  digest=$(canonical_state "$1" | shasum -a 256) || return 1
+  printf '%s' "${digest%% *}"
+)
 state_payloads() {
   if ! state_unique_json "$1" || ! state_unique_json "$2"; then state_fail payload-json; fi
   jq -e '

@@ -20,8 +20,11 @@ manifest="$package/manifest.json"
 [[ $(wc -c <"$manifest") -le 4096 ]] || state_fail manifest-size
 state_unique_json "$manifest" || state_fail manifest-json
 jq -e --arg recipient "$recipient" '
-  keys==["accountIdSha256","capturedAt","configurationCiphertextSha256","configurationPlaintextSha256","kind","lineage","recipient","schemaVersion","serial","sourceCommit","sourceRun","stateCiphertextSha256","statePlaintextSha256","zoneNameSha256"] and
-  .schemaVersion==1 and .kind=="cloudflare-state-recovery" and .recipient==$recipient and
+  (del(.stateCanonicalSha256)|keys)==["accountIdSha256","capturedAt","configurationCiphertextSha256","configurationPlaintextSha256","kind","lineage","recipient","schemaVersion","serial","sourceCommit","sourceRun","stateCiphertextSha256","statePlaintextSha256","zoneNameSha256"] and
+  (if .schemaVersion==1 then (has("stateCanonicalSha256")|not)
+   elif .schemaVersion==2 then (.stateCanonicalSha256|type=="string" and test("^[a-f0-9]{64}$"))
+   else false end) and
+  .kind=="cloudflare-state-recovery" and .recipient==$recipient and
   (.capturedAt|type=="string") and (.capturedAt|fromdateiso8601|todateiso8601)==.capturedAt and
   (.sourceCommit|type=="string" and test("^[a-f0-9]{40}$")) and
   (.sourceRun|type=="number" and .>0 and .<9007199254740992 and .==floor) and
@@ -54,6 +57,10 @@ age --decrypt -i <(state_identity_stream "$identity" "$identity_index") "$packag
 age --decrypt -i <(state_identity_stream "$identity" "$identity_index") "$package/configuration.json.age" >"$private/configuration.json" 2>/dev/null || state_fail authentication
 state_payloads "$private/state.json" "$private/configuration.json"
 [[ $(state_hash "$private/state.json") == "$(jq -er .statePlaintextSha256 "$manifest")" && $(state_hash "$private/configuration.json") == "$(jq -er .configurationPlaintextSha256 "$manifest")" ]] || state_fail payload-checksum
+if jq -e '.schemaVersion==2' "$manifest" >/dev/null 2>&1; then
+  canonical_hash=$(state_canonical_hash "$private/state.json") || state_fail canonical-state
+  [[ $canonical_hash == "$(jq -er .stateCanonicalSha256 "$manifest")" ]] || state_fail canonical-state
+fi
 [[ $(jq -er .lineage "$private/state.json") == "$(jq -er .lineage "$manifest")" && $(jq -er .serial "$private/state.json") == "$(jq -er .serial "$manifest")" ]] || state_fail state-binding
 jq -jr .account_id "$private/configuration.json" >"$private/account"
 jq -jr .zone_name "$private/configuration.json" >"$private/zone"

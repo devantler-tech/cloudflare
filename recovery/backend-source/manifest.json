@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "kind": "cloudflare-state-recovery",
   "capturedAt": "2026-12-14T06:11:31Z",
   "sourceCommit": "d894dff519636ffa048f555ca88d8f1942a496eb",
@@ -12,5 +12,6 @@
   "stateCiphertextSha256": "b88e2477a8237c1971bde3bf5257a2cfeac07d6c9e3b8286854b07918b5430a9",
   "configurationCiphertextSha256": "cde9b87d592ddccd0e736c5e34bef3ac42f6ef4ed8e998d91a20f86473909e16",
   "statePlaintextSha256": "b29bca6b34c5868353ce8c25ba1fcfd89e85859a44c5e137751788d62703caea",
-  "configurationPlaintextSha256": "0fda0a8b9615e60ff5429d11a2f91175a80c3ebfb73ff4403703e60b9aca40ee"
+  "configurationPlaintextSha256": "0fda0a8b9615e60ff5429d11a2f91175a80c3ebfb73ff4403703e60b9aca40ee",
+  "stateCanonicalSha256": "fb7b1a6e97a7c4d9622ff1fa963c8fc81b81575e1d3ea76bfcbbb5b52bd9b150"
 }
