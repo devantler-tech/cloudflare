@@ -133,11 +133,17 @@ case "${curl_args[method]} ${curl_args[url]}" in
     printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
     printf 200
     ;;
-  "GET $prefix/r2/buckets/platform-recovery"|"GET $prefix/r2/buckets/world-at-ruin-witness-discovery")
-    # A default-jurisdiction bucket is addressed without a jurisdiction header.
-    [[ -z ${curl_args[header]} ]]
+  "GET $prefix/r2/buckets/platform-recovery" | "GET $prefix/r2/buckets/world-at-ruin-witness-discovery" | "GET $prefix/r2/buckets/portal-rehearsal-control")
+    jurisdiction=default
+    if [[ ${curl_args[url]} == */portal-rehearsal-control ]]; then
+      [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+      jurisdiction=eu
+    else
+      [[ -z ${curl_args[header]} ]]
+    fi
     if cmp -s "$base/live.json" "$base/after.json"; then
-      jq -n --arg name "${curl_args[url]##*/}" '{success:true,errors:[],result:{name:$name,jurisdiction:"default",storage_class:"Standard"}}' >"${curl_args[output]}"
+      jq -n --arg name "${curl_args[url]##*/}" --arg jurisdiction "$jurisdiction" \
+        '{success:true,errors:[],result:{name:$name,jurisdiction:$jurisdiction,storage_class:"Standard"}}' >"${curl_args[output]}"
       printf 200
     else
       printf '%s' '{"success":false,"result":null,"errors":[{"code":10006}]}' >"${curl_args[output]}"
@@ -163,6 +169,37 @@ case "${curl_args[method]} ${curl_args[url]}" in
     enabled=false
     if [[ $(cat "$base/scenario") == public-witness ]]; then enabled=true; fi
     jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-witness",enabled:$enabled}}' >"${curl_args[output]}"
+    printf 200
+    ;;
+  "GET $prefix/r2/buckets/portal-rehearsal-control/lock")
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+    printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"${curl_args[output]}"
+    printf 200
+    ;;
+  "GET $prefix/r2/buckets/portal-rehearsal-control/lifecycle")
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+    case $(cat "$base/scenario") in
+      control-omitted-lifecycle) result='{}' ;;
+      control-null-lifecycle) result='{"rules":null}' ;;
+      control-malformed-lifecycle) result='{"rules":[{}]}' ;;
+      control-expiring-lifecycle) result='{"rules":[{"enabled":true,"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":60}}}]}' ;;
+      *) result='{"rules":[]}' ;;
+    esac
+    jq -nc --argjson result "$result" '{success:true,errors:[],result:$result}' >"${curl_args[output]}"
+    printf 200
+    ;;
+  "GET $prefix/r2/buckets/portal-rehearsal-control/domains/managed")
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+    enabled=false
+    if [[ $(cat "$base/scenario") == public-control ]]; then enabled=true; fi
+    jq -n --argjson enabled "$enabled" '{success:true,errors:[],result:{bucketId:"fixture-control",enabled:$enabled}}' >"${curl_args[output]}"
+    printf 200
+    ;;
+  "GET $prefix/r2/buckets/portal-rehearsal-control/domains/custom")
+    [[ ${curl_args[header]} == 'cf-r2-jurisdiction: eu' ]]
+    domains='[]'
+    if [[ $(cat "$base/scenario") == custom-control ]]; then domains='[{"domain":"example.invalid","enabled":true}]'; fi
+    jq -n --argjson domains "$domains" '{success:true,errors:[],result:{domains:$domains}}' >"${curl_args[output]}"
     printf 200
     ;;
   'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
@@ -470,4 +507,53 @@ verify_capture "$scratch/witness-recovered/recovered" "$scratch/after.json" "$sc
 require_refusal live-protection public-witness recover "$witness_receipt" "$scratch/after.json"
 require_no_apply
 printf '%s\n' 'PASS: the witness apply provisions only private discovery and the independent readback rejects a public URL.'
+
+profile=portal-rehearsal-control
+bucket=portal-rehearsal-control
+jq '.r2_buckets["fixture-portal-journal"]={jurisdiction:"eu",storage_class:"Standard",retention_lock_days:30,account_removal_journal:true}' \
+  "$scratch/original.json" >"$scratch/with-journal.json"
+mv "$scratch/with-journal.json" "$scratch/original.json"
+rm -rf -- "$scratch/root/recovery/backend-source" "$scratch/custody"
+bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/root" "$scratch/before.json" "$scratch/original.json" \
+  "$scratch/root/recovery/backend-source" "$main" "$plan_run" 2026-12-01T22:00:00Z >/dev/null
+"${custody_dispatch[@]}" bash "$root/scripts/check-portal-journal-custody.sh" "$scratch/root" >"$scratch/custody.out" 2>&1
+portal_journal_configuration "$scratch/root" "$scratch/original.json" "$bucket" "$profile" >"$scratch/desired.json"
+jq --arg bucket "$bucket" --slurpfile config "$scratch/desired.json" '
+  .variables=($config[0]|map_values({value:.}))
+  | .resource_changes |= .[0:1]
+  | .resource_changes[0].address = ("cloudflare_r2_bucket.buckets["+($bucket|@json)+"]")
+  | .resource_changes[0].change.after |= (.name=$bucket | .jurisdiction="eu")
+' "$scratch/witness-plan.json" >"$scratch/plan.json"
+refresh_proposal 1
+control_receipt=$(state_hash "$manifest")
+run_phase control-applied apply "$control_receipt" "$scratch/before.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
+[[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
+verify_capture "$scratch/control-applied/after" "$scratch/after.json" "$scratch/desired.json"
+run_phase control-recovered recover "$control_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
+require_no_apply
+verify_capture "$scratch/control-recovered/recovered" "$scratch/after.json" "$scratch/desired.json"
+run_phase control-omitted-lifecycle recover "$control_receipt" "$scratch/after.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=recover' "$scratch/run.out"
+require_no_apply
+verify_capture "$scratch/control-omitted-lifecycle/recovered" "$scratch/after.json" "$scratch/desired.json"
+for case_name in control-null-lifecycle control-malformed-lifecycle control-expiring-lifecycle; do
+  require_refusal live-protection "$case_name" recover "$control_receipt" "$scratch/after.json"
+  require_no_apply
+done
+require_refusal live-protection public-control recover "$control_receipt" "$scratch/after.json"
+require_no_apply
+require_refusal live-protection custom-control recover "$control_receipt" "$scratch/after.json"
+require_no_apply
+printf '%s\n' 'PASS: the control apply creates the EU bucket and recovery requires private managed and custom domain readback.'
 printf '%s\n' 'PASS: the protected journal apply verifies authority, preserves encrypted outcomes and independently proves recovery without another apply.'

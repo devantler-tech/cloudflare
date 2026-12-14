@@ -26,8 +26,8 @@ jq -n --arg run "$PLATFORM_RUN" '
   {inputs:{platform_run:$run},sender:{id:185060876,type:"Bot",login:"botantler-1[bot]"},
    repository:{full_name:"devantler-tech/cloudflare"}}
 ' >"$GITHUB_EVENT_PATH"
-age-keygen -o "$base/identity.agekey" 2>/dev/null
-recipient=$(age-keygen -y "$base/identity.agekey")
+age-keygen -o "$base/identity.key" 2>/dev/null
+recipient=$(age-keygen -y "$base/identity.key")
 digest() {
   local result
   result=$(printf '%s' "$ISSUER_FIXTURE_ACCOUNT/$1" | shasum -a 256)
@@ -152,7 +152,7 @@ export CLOUDFLARE_API_TOKEN=fictional-provider-token-value
 export CLOUDFLARE_PORTAL_JOURNAL_BUCKET="$ISSUER_FIXTURE_BUCKET"
 bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/issue.log"
 grep -qx 'PORTAL_REHEARSAL_ISSUER=VERIFIED' "$base/issue.log"
-age -d -i "$base/identity.agekey" "$RUNNER_TEMP/portal-rehearsal-sessions.age" |
+age -d -i "$base/identity.key" "$RUNNER_TEMP/portal-rehearsal-sessions.age" |
   jq -e --arg run "$PLATFORM_RUN" --arg issuer "$GITHUB_RUN_ID" --arg head "$ISSUER_PLATFORM_HEAD" \
     --arg auth "$AUTHORIZATION_SHA256" --arg journal "$journal_scope" --arg control "$control_scope" '
     .kind=="portal-rehearsal-journal-sessions" and .platformRun==$run and .issuerRun==$issuer and
