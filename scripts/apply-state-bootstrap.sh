@@ -14,21 +14,17 @@ root=$1
 [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare && ${GITHUB_ACTOR:-} == devantler && ${GITHUB_RUN_ATTEMPT:-} == 1 && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_WORKFLOW_REF:-} == devantler-tech/cloudflare/.github/workflows/state-bootstrap-apply.yaml@refs/heads/main ]] || stop
 [[ ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ && ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{6,19}$ && -n ${GH_TOKEN:-} ]] || stop
 [[ (${BOOTSTRAP_MODE:-} == check && ${CONFIRMATION:-} == CHECK_STATE_CUSTODY) || (${BOOTSTRAP_MODE:-} == apply && ${CONFIRMATION:-} == APPLY_STATE_BOOTSTRAP) ]] || stop
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$script_dir/state-recovery-common.shlib"
 provider_token=${CLOUDFLARE_API_TOKEN:-}
 approved_data=${CLOUDFLARE_BOOTSTRAP_APPROVED_DATA:-}
 unset CLOUDFLARE_API_TOKEN CLOUDFLARE_BOOTSTRAP_APPROVED_DATA CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL CLOUDFLARE_API_USER_SERVICE_KEY
-while IFS= read -r variable; do
-  case $variable in
-    TF_* | TOFU_* | CLOUDFLARE_* | AWS_* | HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy) unset "$variable" ;;
-  esac
-done < <(compgen -e)
+state_clear_provider_environment
 if [[ $BOOTSTRAP_MODE == apply ]]; then
   stage=credential
   [[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop
 fi
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-# shellcheck source=scripts/state-recovery-common.shlib
-source "$script_dir/state-recovery-common.shlib"
 stage=destination
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e "$OUTPUT_DIR" && ! -L "$OUTPUT_DIR" ]] || stop
 mkdir -m 700 "$OUTPUT_DIR" || stop
@@ -103,19 +99,12 @@ bash "$script_dir/assert-no-destructive-plan.sh" "$scratch/native-plan.json" >"$
 account_id=$(jq -r .account_id "$scratch/accepted/configuration.json")
 zone_id=$(jq -r '.resources[]|select(.type=="cloudflare_zone" and .name=="primary")|.instances[0].attributes.id' "$scratch/accepted/state.json")
 stage=change-boundary
-jq -e --arg account "$account_id" --arg zone "$zone_id" '
-  .errored!=true and ((.deferred_changes // [])|length==0) and
-  (.resource_changes|type=="array" and length==2) and
-  ([.resource_changes[].address]|sort)==["cloudflare_r2_bucket.buckets[\"cloudflare-bootstrap-state\"]","cloudflare_zone.primary"] and
-  all(.resource_changes[]; .mode=="managed" and
-    if .address=="cloudflare_zone.primary" then .type=="cloudflare_zone" and .change.actions==["no-op"] and .change.before.id==$zone and .change.after.id==$zone
-    else .type=="cloudflare_r2_bucket" and .change.actions==["create"] and .change.before==null and .change.after.account_id==$account and .change.after.name=="cloudflare-bootstrap-state" and .change.after.jurisdiction=="default" and .change.after.storage_class=="Standard" end)
-' "$scratch/native-plan.json" >/dev/null 2>&1 || stop
+jq -e --arg account "$account_id" --arg zone "$zone_id" \
+  -f "$script_dir/check-state-bootstrap-plan.jq" "$scratch/native-plan.json" >/dev/null 2>&1 || stop
 stage=bucket-absence
 status=$(printf 'header = "Authorization: Bearer %s"\n' "$provider_token" |
   curl --disable --config - --request GET --proto '=https' --noproxy '*' --max-redirs 0 --connect-timeout 10 --max-time 20 --max-filesize 8388608 --silent --output "$scratch/bucket.json" --write-out '%{http_code}' --url "https://api.cloudflare.com/client/v4/accounts/$account_id/r2/buckets/cloudflare-bootstrap-state" 2>/dev/null) || stop
-if [[ $status != 404 ]] || ! state_unique_json "$scratch/bucket.json"; then stop; fi
-jq -e '.success==false and .result==null and (.errors|type=="array" and length>0) and all(.errors[];.code==10006)' "$scratch/bucket.json" >/dev/null 2>&1 || stop
+state_bucket_absent "$status" "$scratch/bucket.json" || stop
 stage=custody-canary
 bash "$script_dir/publish-bootstrap-state.sh" "$root" "$root/recovery/state" verify >"$scratch/publication.log" 2>&1 || stop
 stage=checkpoint

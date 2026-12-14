@@ -1,4 +1,22 @@
 # shellcheck shell=bash
+
+# Override neither the reviewed provider invocation nor its endpoints.
+state_clear_provider_environment() {
+  local variable
+  while IFS= read -r variable; do
+    case $variable in
+      TF_* | TOFU_* | CLOUDFLARE_* | AWS_* | HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy) unset "$variable" ;;
+    esac
+  done < <(compgen -e)
+}
+
+# Require the provider's typed NoSuchBucket result as well as HTTP 404.
+state_bucket_absent() {
+  local status=$1 response=$2
+  [[ $status == 404 ]] && state_unique_json "$response" &&
+    jq -e '.success==false and .result==null and (.errors|type=="array" and length>0 and all(.[]; .code==10006))' \
+      "$response" >/dev/null 2>&1
+}
 # Shared local-file checks; never contacts a provider or prints payloads.
 state_fail() {
   printf 'CLOUDFLARE_STATE_RECOVERY=UNVERIFIED stage=%s\n' "$1" >&2

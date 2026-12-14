@@ -70,9 +70,7 @@ request() {
 require_bucket_absence() {
   local status
   status=$(request GET "r2/buckets/$bucket" "$scratch/bucket.json" "${jurisdiction_header[@]}") || return 1
-  [[ $status == 404 ]] && state_unique_json "$scratch/bucket.json" &&
-    jq -e '.success==false and .result==null and (.errors|type=="array" and length>0 and all(.[]; .code==10006))' \
-      "$scratch/bucket.json" >/dev/null 2>&1
+  state_bucket_absent "$status" "$scratch/bucket.json"
 }
 
 stage='bucket-absence'

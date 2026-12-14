@@ -19,20 +19,14 @@ root=$1
 provider_token=$CLOUDFLARE_API_TOKEN
 unset CLOUDFLARE_API_TOKEN
 [[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop credential
-# CLI arguments, debug logging, custom API endpoints, workspaces and proxy
-# settings must not alter the reviewed provider invocation or expose its data.
-while IFS= read -r variable; do
-  case $variable in
-    TF_* | TOFU_* | CLOUDFLARE_* | AWS_* | HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy) unset "$variable" ;;
-  esac
-done < <(compgen -e)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$script_dir/state-recovery-common.shlib"
+state_clear_provider_environment
 for tool in jq curl age tofu shasum tar; do command -v "$tool" >/dev/null 2>&1 || stop tools; done
 [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR ]] || stop destination
 [[ -n ${DIAGNOSTICS_DIR:-} && $DIAGNOSTICS_DIR == /* && ! -e $DIAGNOSTICS_DIR && ! -L $DIAGNOSTICS_DIR &&
   $DIAGNOSTICS_DIR != "$OUTPUT_DIR" ]] || stop diagnostics-destination
-script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=scripts/state-recovery-common.shlib
-source "$script_dir/state-recovery-common.shlib"
 recipient=$(state_recipient "$root")
 scratch=$(mktemp -d)
 owned_output=false
@@ -94,8 +88,7 @@ account_id=$(jq -er .result[0].account.id "$scratch/zone.json")
 # not silently adopt an existing bucket or interpret an authorization failure
 # as absence. Cloudflare documents NoSuchBucket as HTTP 404 / code 10006.
 status=$(read_cloudflare "https://api.cloudflare.com/client/v4/accounts/$account_id/r2/buckets/cloudflare-bootstrap-state" "$scratch/bucket.json") || stop bucket-read
-if [[ $status != 404 ]] || ! state_unique_json "$scratch/bucket.json"; then stop bucket-absence; fi
-jq -e '.success==false and .result==null and (.errors|type=="array" and length>0) and all(.errors[]; .code==10006)' "$scratch/bucket.json" >/dev/null 2>&1 || stop bucket-absence
+state_bucket_absent "$status" "$scratch/bucket.json" || stop bucket-absence
 
 mkdir "$scratch/work"
 for file in main.tf variables.tf versions.tf providers.tf outputs.tf .terraform.lock.hcl; do
@@ -119,20 +112,8 @@ state_unique_json "$scratch/plan.json" || stop plan-json
 bash "$script_dir/assert-no-destructive-plan.sh" "$scratch/plan.json" >"$scratch/guard.log" 2>&1 || stop destructive
 # The read-only first plan admits one existing unchanged zone and one new state
 # bucket only. An update, unrelated create, deferred evaluation or error is HOLD.
-jq -e --arg account "$account_id" --arg zone "$zone_id" '
-  .errored!=true and ((.deferred_changes // [])|length==0) and
-  (.resource_changes|type=="array" and length==2) and
-  ([.resource_changes[].address]|sort)==["cloudflare_r2_bucket.buckets[\"cloudflare-bootstrap-state\"]","cloudflare_zone.primary"] and
-  all(.resource_changes[];
-    .mode=="managed" and
-    if .address=="cloudflare_zone.primary" then
-      .type=="cloudflare_zone" and .change.actions==["no-op"] and .change.before.id==$zone and .change.after.id==$zone
-    else
-      .type=="cloudflare_r2_bucket" and .change.actions==["create"] and .change.before==null and
-      .change.after.account_id==$account and .change.after.name=="cloudflare-bootstrap-state" and
-      .change.after.jurisdiction=="default" and .change.after.storage_class=="Standard"
-    end)
-' "$scratch/plan.json" >/dev/null 2>&1 || stop change-boundary
+jq -e --arg account "$account_id" --arg zone "$zone_id" \
+  -f "$script_dir/check-state-bootstrap-plan.jq" "$scratch/plan.json" >/dev/null 2>&1 || stop change-boundary
 provider_tofu state pull >"$scratch/state.json" 2>"$scratch/state.log" || stop state
 state_payloads "$scratch/state.json" "$scratch/work/production.auto.tfvars.json"
 # Import keeps an entry with no instances for each declared for_each that is
