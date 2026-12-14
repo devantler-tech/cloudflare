@@ -48,13 +48,20 @@ removed {
   }
 }
 
-# These record sets move to the platform's external-dns, which declares each
-# one in this tenant's `zone` DNSEndpoint (ADR 0003, decision 6). The first of
-# three changes forgot them; they stayed in Cloudflare unchanged. This second
-# change creates their ownership records below, so external-dns adopts the
-# existing records as its own without rewriting them.
+# These record sets moved to the platform's external-dns, which declares each
+# one in this tenant's `zone` DNSEndpoint (ADR 0003, decision 6). It took each
+# over through a one-time ownership record (forgotten below) without rewriting
+# it, and keeps that record as its own. This repository manages none of them.
 removed {
   from = cloudflare_dns_record.ksail_docs
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.ksail_docs_external_dns_owner
 
   lifecycle {
     destroy = false
@@ -70,7 +77,23 @@ removed {
 }
 
 removed {
+  from = cloudflare_dns_record.mail_dmarc_external_dns_owner
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
   from = cloudflare_dns_record.github_organization_verification
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.github_organization_verification_external_dns_owner
 
   lifecycle {
     destroy = false
@@ -86,7 +109,23 @@ removed {
 }
 
 removed {
+  from = cloudflare_dns_record.github_pages_verification_personal_external_dns_owner
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
   from = cloudflare_dns_record.github_pages_verification_organization
+
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = cloudflare_dns_record.github_pages_verification_organization_external_dns_owner
 
   lifecycle {
     destroy = false
@@ -101,68 +140,12 @@ removed {
   }
 }
 
-# The typed ownership record external-dns would write for each of those record
-# sets, with its exact content: the platform's owner ID and the `zone`
-# DNSEndpoint. .github/dns-handover.json lists the six records they claim. The
-# third change forgets these, and external-dns keeps them as its own.
-resource "cloudflare_dns_record" "ksail_docs_external_dns_owner" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_externaldns.cname-ksail.devantler.tech"
-  type     = "TXT"
-  content  = "\"heritage=external-dns,external-dns/owner=platform.devantler.tech,external-dns/resource=crd/cloudflare/zone\""
-  ttl      = 1
-  proxied  = false
-  settings = {}
-}
+removed {
+  from = cloudflare_dns_record.visual_studio_marketplace_verification_external_dns_owner
 
-resource "cloudflare_dns_record" "mail_dmarc_external_dns_owner" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_externaldns.txt-_dmarc.devantler.tech"
-  type     = "TXT"
-  content  = "\"heritage=external-dns,external-dns/owner=platform.devantler.tech,external-dns/resource=crd/cloudflare/zone\""
-  ttl      = 1
-  proxied  = false
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "github_organization_verification_external_dns_owner" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_externaldns.txt-_gh-devantler-tech-o.devantler.tech"
-  type     = "TXT"
-  content  = "\"heritage=external-dns,external-dns/owner=platform.devantler.tech,external-dns/resource=crd/cloudflare/zone\""
-  ttl      = 1
-  proxied  = false
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "github_pages_verification_personal_external_dns_owner" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_externaldns.txt-_github-pages-challenge-devantler.devantler.tech"
-  type     = "TXT"
-  content  = "\"heritage=external-dns,external-dns/owner=platform.devantler.tech,external-dns/resource=crd/cloudflare/zone\""
-  ttl      = 1
-  proxied  = false
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "github_pages_verification_organization_external_dns_owner" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_externaldns.txt-_github-pages-challenge-devantler-tech.devantler.tech"
-  type     = "TXT"
-  content  = "\"heritage=external-dns,external-dns/owner=platform.devantler.tech,external-dns/resource=crd/cloudflare/zone\""
-  ttl      = 1
-  proxied  = false
-  settings = {}
-}
-
-resource "cloudflare_dns_record" "visual_studio_marketplace_verification_external_dns_owner" {
-  zone_id  = cloudflare_zone.primary.id
-  name     = "_externaldns.txt-_visual-studio-marketplace-devantler.devantler.tech"
-  type     = "TXT"
-  content  = "\"heritage=external-dns,external-dns/owner=platform.devantler.tech,external-dns/resource=crd/cloudflare/zone\""
-  ttl      = 1
-  proxied  = false
-  settings = {}
+  lifecycle {
+    destroy = false
+  }
 }
 
 # Company Email is delivered to the platform's own mail server

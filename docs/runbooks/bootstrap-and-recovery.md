@@ -438,6 +438,8 @@ decision 6):
    TXT records in that list, underscore names included, and lets only the
    set's own typed ownership record claim them.
 3. Forget the ownership record the same way, because external-dns now owns it.
+   The same change drops the set from `.github/dns-handover.json`: no plan here
+   writes an ownership record that claims it any more.
 
 Finish all three changes for every record set before the change that deletes
 the OpenTofu apply workflows (ADR 0003, decision 5). Without those workflows, a

@@ -251,47 +251,6 @@ done
 # The repository's own list is valid, so a typo in it cannot stop every DNS run.
 cp "$root/.github/dns-handover.json" "$scratch/handover.json"
 printf '%s\n' "$noop_import" | plan | check
-# It also admits exactly the typed ownership records dns.tf creates for the
-# record sets that move to external-dns (ADR 0003, decision 6), each claiming
-# one forgotten live set, so a wrong or missing entry fails here, not in the
-# confirmed apply. Remove this case together with the list's entries.
-owners=$(awk '/^resource "cloudflare_dns_record" "[a-z_]+_external_dns_owner" \{/ { p = 1 }
-  p && $1 == "name" { gsub(/"/, "", $3); print $3 }
-  p && /^\}/ { p = 0 }' "$root/dns.tf")
-if [[ $(grep -c . <<<"$owners") -ne 6 ]]; then
-  printf 'FAIL: dns.tf declares %s handover ownership records, not 6\n' "$(grep -c . <<<"$owners")" >&2
-  exit 1
-fi
-owner_creates() {
-  local owner index=0
-  while IFS= read -r owner; do
-    index=$((index + 1))
-    change "cloudflare_dns_record.owner_$index" cloudflare_dns_record '["create"]' null "{\"name\":\"$owner\",\"type\":\"TXT\",\"content\":\"x\"}" null
-  done <<<"$owners"
-}
-cp "$scratch/snapshot.json" "$scratch/snapshot.base.json"
-jq '.records += [
-  {id:"00000000000000000000000000000020",name:"ksail.devantler.tech",type:"CNAME",content:"devantler-tech.github.io"},
-  {id:"00000000000000000000000000000021",name:"_gh-devantler-tech-o.devantler.tech",type:"TXT",content:"\"o\""},
-  {id:"00000000000000000000000000000022",name:"_github-pages-challenge-devantler.devantler.tech",type:"TXT",content:"\"p\""},
-  {id:"00000000000000000000000000000023",name:"_github-pages-challenge-devantler-tech.devantler.tech",type:"TXT",content:"\"q\""},
-  {id:"00000000000000000000000000000024",name:"_visual-studio-marketplace-devantler.devantler.tech",type:"TXT",content:"\"r\""}
-]' "$scratch/snapshot.base.json" >"$scratch/snapshot.json"
-if ! {
-  printf '%s\n' "$noop_import"
-  owner_creates
-} | plan | check; then
-  printf 'FAIL: the handover list does not admit the ownership records dns.tf creates\n' >&2
-  exit 1
-fi
-for drop in 0 1 2 3 4 5; do
-  jq --argjson drop "$drop" '.externalDnsHandover |= del(.[$drop])' "$root/.github/dns-handover.json" >"$scratch/handover.json"
-  {
-    printf '%s\n' "$noop_import"
-    owner_creates
-  } | reject "an ownership record whose set the list leaves out ($drop)"
-done
-mv "$scratch/snapshot.base.json" "$scratch/snapshot.json"
 printf '%s\n' '{"externalDnsHandover":[]}' >"$scratch/handover.json"
 # A record external-dns owns is never written here, and every write has a known
 # name (OpenTofu writes an unknown value as null).
@@ -576,9 +535,10 @@ declares mail_mx_01 priority 10
 declares mail_spf name '"devantler.tech"'
 declares mail_spf type '"TXT"'
 declares mail_spf content '"\"v=spf1 -all\""'
-# The record sets that move to the platform's external-dns (ADR 0003, decision 6):
-# OpenTofu forgets each without destroying it, and this tenant's DNSEndpoint keeps
-# declaring it. The DMARC record keeps its exact value there.
+# The record sets that moved to the platform's external-dns (ADR 0003, decision 6):
+# OpenTofu forgets each, and the ownership record that handed it over, without
+# destroying them, and this tenant's DNSEndpoint keeps declaring the set. The
+# DMARC record keeps its exact value there.
 forgets() {
   awk -v from="cloudflare_dns_record.$1" '
     /^removed \{/ { inb = 1; hit = 0; keep = 0; next }
@@ -591,11 +551,9 @@ for record in ksail_docs mail_dmarc github_organization_verification \
   github_pages_verification_personal github_pages_verification_organization \
   visual_studio_marketplace_verification; do
   forgets "$record"
-  # Its ownership record carries external-dns's exact content for the `zone`
-  # DNSEndpoint, so external-dns adopts the set instead of ignoring it.
-  declares "${record}_external_dns_owner" type '"TXT"'
-  declares "${record}_external_dns_owner" content \
-    '"\"heritage=external-dns,external-dns/owner=platform.devantler.tech,external-dns/resource=crd/cloudflare/zone\""'
+  forgets "${record}_external_dns_owner"
+  ! grep -qF "resource \"cloudflare_dns_record\" \"${record}_external_dns_owner\"" "$root/dns.tf" ||
+    need "${record}_external_dns_owner is no longer managed here"
 done
 grep -qF -- "- '\"v=DMARC1; p=quarantine; rua=mailto:b5a283adfc26471c8ee5facda309570b@dmarc-reports.cloudflare.net\"'" \
   < <(grep -A4 -F -- '- dnsName: _dmarc.devantler.tech' "$root/deploy/dns-endpoint.yaml") ||
