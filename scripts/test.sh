@@ -28,6 +28,7 @@ bash scripts/tests/test-state-recovery-package.sh pq
 bash scripts/tests/test-state-capture.sh
 bash scripts/tests/test-bootstrap-plan.sh
 bash scripts/tests/test-dns-apply.sh
+bash scripts/tests/test-deploy-observe-only.sh
 bash scripts/tests/test-alert-journal-native.sh
 bash scripts/tests/test-bootstrap-apply-input.sh
 bash scripts/tests/test-bootstrap-state-publication.sh
