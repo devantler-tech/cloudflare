@@ -60,6 +60,12 @@ refuse() {
   fi
 }
 refuse bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/package" --identity-file "$scratch/wrong-identity"
+cp -R "$scratch/package" "$scratch/legacy"
+jq 'del(.stateCanonicalSha256) | .schemaVersion=1' "$scratch/package/manifest.json" >"$scratch/legacy/manifest.json"
+bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/legacy" --identity-file "$scratch/identity" >/dev/null
+cp -R "$scratch/package" "$scratch/incorrect-canonical"
+jq '.stateCanonicalSha256="0"*64' "$scratch/package/manifest.json" >"$scratch/incorrect-canonical/manifest.json"
+refuse bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/incorrect-canonical" --identity-file "$scratch/identity"
 refuse bash "$repo_root/scripts/prepare-state-recovery-package.sh" "$scratch/root" "$scratch/state.json" "$scratch/config.json" "$scratch/package" aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 123456789 2026-11-01T19:00:00Z
 bash "$repo_root/scripts/check-state-recovery-package.sh" "$scratch/root" "$scratch/package" --identity-file "$scratch/identity" >"$scratch/result" 2>&1
 grep -qx 'CLOUDFLARE_STATE_RECOVERY=VERIFIED scope=authenticated-files' "$scratch/result"

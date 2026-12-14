@@ -239,7 +239,7 @@ case "$*" in
     [[ -z ${CLOUDFLARE_API_TOKEN:-} ]]
     if [[ $scenario == stale-state && $(grep -c '^state pull$' "$base/native-calls") -eq 2 ]]; then
       cat "$base/stale.json"
-    elif [[ $scenario == raw-custody || $scenario == mismatched-raw ]]; then
+    elif [[ $scenario == raw-custody || $scenario == canonical-custody || $scenario == mismatched-raw ]]; then
       if [[ $scenario == mismatched-raw ]]; then
         jq '.outputs.diverged={value:true}' "$base/live.json"
       else
@@ -394,6 +394,15 @@ grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.ou
 [[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
 verify_capture "$scratch/raw-custody/before" "$scratch/before.json" "$scratch/original.json"
 verify_capture "$scratch/raw-custody/after" "$scratch/after.json" "$scratch/desired.json"
+jq -c '.check_results |= (reverse | map(.objects |= reverse))' "$scratch/before.json" >"$scratch/reordered-state.json"
+run_phase canonical-custody apply "$receipt" "$scratch/reordered-state.json" || {
+  cat "$scratch/run.out" >&2
+  exit 1
+}
+grep -qx 'CLOUDFLARE_PORTAL_JOURNAL_APPLY=VERIFIED phase=apply' "$scratch/run.out"
+[[ $(grep -c '^apply ' "$scratch/native-calls") -eq 1 ]]
+verify_capture "$scratch/canonical-custody/before" "$scratch/reordered-state.json" "$scratch/original.json"
+verify_capture "$scratch/canonical-custody/after" "$scratch/after.json" "$scratch/desired.json"
 require_refusal apply unsaved-result apply "$receipt" "$scratch/before.json"
 verify_capture "$scratch/unsaved-result/unsaved" "$scratch/after.json" "$scratch/desired.json"
 verify_capture "$scratch/unsaved-result/after" "$scratch/before.json" "$scratch/desired.json"

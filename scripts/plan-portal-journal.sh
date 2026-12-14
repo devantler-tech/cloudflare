@@ -135,20 +135,19 @@ jq -e '.terraform_version=="1.12.6"' "$scratch/version.json" >/dev/null 2>&1 || 
 read_state "$scratch/state.json"
 cp -- "$scratch/remote/terraform.tfstate" "$scratch/state-object.json"
 stage=retained-state
-if ! portal_journal_state "$root" "$scratch/state.json"; then
-  # A snapshot written by the backend can have different bytes from the
-  # equivalent OpenTofu CLI serialization. Require an exact registered digest
-  # in either representation and re-read the authoritative object later.
-  if portal_journal_state "$root" "$scratch/state-object.json"; then
-    cp -- "$scratch/state-object.json" "$scratch/state.json"
-  elif jq -e --slurpfile retained "$root/recovery/backend-source/manifest.json" \
-    '.lineage==$retained[0].lineage and .serial==$retained[0].serial' "$scratch/state.json" >/dev/null 2>&1; then
-    capture_state_conflict retained-content
-  else
-    capture_state_conflict retained-generation
-  fi
+# Prefer the authenticated backend object. Older captures can match only the
+# native serialization, which is independently checked before use.
+if portal_journal_state "$root" "$scratch/state-object.json"; then
+  checkpoint="$scratch/state-object.json"
+elif portal_journal_state "$root" "$scratch/state.json"; then
+  checkpoint="$scratch/state.json"
+elif jq -e --slurpfile retained "$root/recovery/backend-source/manifest.json" \
+  '.lineage==$retained[0].lineage and .serial==$retained[0].serial' "$scratch/state.json" >/dev/null 2>&1; then
+  capture_state_conflict retained-content
+else
+  capture_state_conflict retained-generation
 fi
-cp -- "$scratch/state.json" "$scratch/work/terraform.tfstate"
+cp -- "$checkpoint" "$scratch/work/terraform.tfstate"
 
 stage=plan
 native local "$scratch/work" init -input=false -lockfile=readonly -no-color >"$scratch/init.log" 2>&1 || stop
@@ -183,7 +182,9 @@ stage=package
 desired="$scratch/work/production.auto.tfvars.json"
 age -r "$recipient" -o "$scratch/proposal/configuration.json.age" "$desired" 2>/dev/null || stop
 age -r "$recipient" -o "$scratch/proposal/plan.json.age" "$scratch/plan.json" 2>/dev/null || stop
-state_digest=$(state_hash "$scratch/state.json") || stop
+# Bind the proposal to the retained package even when the native read uses
+# another serialization of the same authenticated state.
+state_digest=$(jq -er .statePlaintextSha256 "$root/recovery/backend-source/manifest.json") || stop
 config_digest=$(state_hash "$desired") || stop
 config_cipher=$(state_hash "$scratch/proposal/configuration.json.age") || stop
 plan_digest=$(state_hash "$scratch/plan.json") || stop

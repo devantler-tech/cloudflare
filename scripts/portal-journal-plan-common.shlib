@@ -86,13 +86,18 @@ bucket_provision_plan() {
 # Verify the native state against the independently retained package. A shared
 # lineage and serial alone cannot authenticate its resource contents.
 portal_journal_state() {
-  local root=$1 file=$2 package="$1/recovery/backend-source" expected actual
+  local root=$1 file=$2 package="$1/recovery/backend-source" expected actual canonical
   [[ -f $file && ! -L $file && $(wc -c <"$file") -le 16777216 ]] || return 1
   bash "$root/scripts/check-state-recovery-package.sh" "$root" "$package" >/dev/null 2>&1 || return 1
   expected=$(jq -er .statePlaintextSha256 "$package/manifest.json") || return 1
   actual=$(state_hash "$file") || return 1
-  [[ $actual =~ ^[a-f0-9]{64}$ && $actual == "$expected" ]] || return 1
-  state_unique_json "$file"
+  if [[ $actual == "$expected" ]]; then
+    state_unique_json "$file"
+    return
+  fi
+  expected=$(jq -er '.stateCanonicalSha256' "$package/manifest.json") || return 1
+  canonical=$(state_canonical_hash "$file") || return 1
+  [[ $canonical == "$expected" ]]
 }
 
 # Read the single authoritative object. The validated credential reaches

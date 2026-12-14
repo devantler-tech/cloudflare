@@ -531,9 +531,15 @@ It does not replace independent authentication of a new recovery package.
 Run **Portal journal plan** with the chosen `bucket` and `PLAN_PORTAL_JOURNAL`
 at the signed main revision that will execute the apply. A successful first
 attempt must produce `encrypted-portal-journal-plan` with exactly two creates
-for the journal or witness, or one for the platform recovery bucket. It allows
-zero updates or deletes. Record the SHA-256 of that artifact's `manifest.json`
-after download.
+for the journal or witness, or one for the platform recovery or rehearsal
+control bucket. It allows zero updates or deletes. Record the SHA-256 of that
+artifact's `manifest.json` after download.
+
+The plan and apply bind to the same retained recovery manifest. A version 2
+manifest authenticates the original state bytes and the complete state with
+check results in a fixed order. The workflow accepts that order difference
+while still refusing changes to state values. A version 1 manifest requires an
+exact byte match.
 Keep the privately configured journal name out of operational output.
 
 Dispatch **Provision the protected portal journal** from the same signed main
