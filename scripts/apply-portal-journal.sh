@@ -95,11 +95,11 @@ if [[ $JOURNAL_PHASE == recover ]]; then
   $(bucket_request /lock "$scratch/lock.json") == 200 &&
   $(bucket_request /lifecycle "$scratch/lifecycle.json") == 200 ]] || stop
   domain='' custom_domains=''
-  if [[ $profile == witness-discovery || $profile == portal-rehearsal-control ]]; then
+  if [[ $profile == witness-discovery || $profile == portal-rehearsal-control || $profile == platform-recovery-rehearsal ]]; then
     domain="$scratch/managed-domain.json"
     [[ $(bucket_request /domains/managed "$domain") == 200 ]] || stop
   fi
-  if [[ $profile == portal-rehearsal-control ]]; then
+  if [[ $profile == portal-rehearsal-control || $profile == platform-recovery-rehearsal ]]; then
     custom_domains="$scratch/custom-domains.json"
     [[ $(bucket_request /domains/custom "$custom_domains") == 200 ]] || stop
   fi

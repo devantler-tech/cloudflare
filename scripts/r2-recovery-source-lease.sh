@@ -25,7 +25,7 @@ scope=$(jq -cejS -s --argjson ttl "$ttl" '
   select(.schema==1 and (.bucket|matches("\\A[a-z0-9][a-z0-9-]{1,61}[a-z0-9]\\z") and .!="platform-backups")
     and (.velero_prefix|matches("\\A([a-z0-9][a-z0-9._-]*/){1,6}\\z") and length<=192)
     and (.mail_backup|matches("\\A[a-z0-9][a-z0-9-]{0,62}\\z"))
-    and (.openbao_snapshot|matches("\\Aopenbao-snapshots/openbao-[0-9]{8}-[0-9]{6}\\.snap\\z"))
+    and (.openbao_snapshot|matches("\\A(?:openbao-snapshots/openbao-[0-9]{8}-[0-9]{6}\\.snap)\\z"))
     and (.approval_expires_utc | matches("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")
       and (fromdateiso8601|type=="number"))) |
   (.endpoint | capture("\\Ahttps://(?<account>[a-f0-9]{32})\\.r2\\.cloudflarestorage\\.com\\z").account) as $account |

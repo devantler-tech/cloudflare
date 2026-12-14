@@ -65,7 +65,7 @@ variable "r2_buckets" {
   validation {
     condition = alltrue([
       for name, bucket in var.r2_buckets :
-      !contains(["platform-recovery", "platform-backups", local.witness_discovery_bucket], name) &&
+      !contains(["platform-recovery", "platform-backups", "platform-recovery-rehearsal", local.witness_discovery_bucket], name) &&
       bucket.storage_class == "Standard" && bucket.retention_lock_days != null &&
       !bucket.account_removal_journal && !bucket.witness_discovery_public
       if bucket.recovery_generation_archive

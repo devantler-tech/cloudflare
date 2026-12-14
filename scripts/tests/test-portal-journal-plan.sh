@@ -176,3 +176,23 @@ reject_control '.resource_changes[0].change.after.account_id = ("b"*32)' 'foreig
 reject_control '.resource_changes += [{"address":"cloudflare_r2_managed_domain.witness_discovery[\"portal-rehearsal-control\"]","change":{"actions":["create"]}}]' 'new public domain resource'
 reject_control '.resource_changes += [{"address":"cloudflare_r2_bucket_lifecycle.rules[\"portal-rehearsal-control\"]","change":{"actions":["create"]}}]' 'new lifecycle resource'
 echo 'PASS: the rehearsal plan creates only the private EU control bucket beside the registered journal.'
+
+rehearsal_bucket=platform-recovery-rehearsal
+rehearsal_plan=$(jq -c --arg bucket "$rehearsal_bucket" '
+  .variables.r2_buckets.value[$bucket] = .variables.r2_buckets.value["platform-recovery"]
+  | .resource_changes[0] |= (.address = ("cloudflare_r2_bucket.buckets["+($bucket|@json)+"]") | .change.after.name=$bucket)
+' "$recovery")
+check_rehearsal_plan() {
+  jq -se --arg account aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --arg bucket "$rehearsal_bucket" \
+    --arg profile "$rehearsal_bucket" -f "$root/scripts/check-portal-journal-plan.jq" >/dev/null
+}
+check_rehearsal_plan <<<"$rehearsal_plan"
+for patch in '.variables.r2_buckets.value["platform-recovery-rehearsal"].recovery_generation_archive=true' \
+  '.variables.r2_buckets.value["platform-recovery-rehearsal"].witness_discovery_public=true' \
+  '.resource_changes += [{address:"cloudflare_r2_bucket.buckets[\"platform-recovery\"]",change:{actions:["update"]}}]'; do
+  if jq "$patch" <<<"$rehearsal_plan" | check_rehearsal_plan; then
+    printf 'The guard accepted a recovery rehearsal plan outside its bucket boundary.\n' >&2
+    exit 1
+  fi
+done
+echo 'PASS: the recovery rehearsal adds one dedicated private bucket and refuses changes to backup storage.'

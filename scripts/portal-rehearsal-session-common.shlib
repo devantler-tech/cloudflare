@@ -64,6 +64,7 @@ rehearsal_session_request() {
   [[ $account =~ ^[a-f0-9]{32}$ && $parent =~ ^[a-f0-9]{32}$ &&
     $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != "$control" &&
     $bucket != cloudflare-bootstrap-state && $bucket != platform-recovery &&
+    $bucket != platform-recovery-rehearsal &&
     $bucket != world-at-ruin-witness-discovery && $control == "$rehearsal_control_bucket" &&
     $run =~ ^[1-9][0-9]{6,15}$ ]] || return 1
   case "$mode" in

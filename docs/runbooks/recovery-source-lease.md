@@ -15,6 +15,7 @@ The guarded storage plan adds only the fixture bucket to the complete
 owner configuration. Provisioning and provider charges need separate
 approval. The fixture bucket uses the default R2 endpoint supported by the
 publisher, and test objects can be removed after the rehearsal.
+[Guarded bucket plan and apply](bootstrap-and-recovery.md#provision-a-reviewed-bucket-addition)
 
 Before seeding, record a byte and request cap and the current Standard
 operation usage for the account. Use a separately approved fixture writer
