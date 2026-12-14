@@ -35,7 +35,11 @@ manages the tokens.
      TXT records, so the apex CNAME is a `provider-cloudflare` `DNSRecord` managed resource,
      adopted like every other object (decision 4), and its external-dns ownership record is
      never created. Until the provider has that kind, it stays in `dns.tf`. (Added on
-     2026-12-13, from the external-dns v0.24.0 planner's conflict rule.)
+     2026-12-13, from the external-dns v0.24.0 planner's conflict rule.) The apex MX and TXT
+     records are `DNSRecord` managed resources too. external-dns names a record's ownership
+     record by splitting the name at its first dot, so the apex's would be
+     `_externaldns.<type>-devantler.tech`, outside the zone, and external-dns can never own an
+     apex record. (Added on 2026-12-14, from the external-dns v0.24.0 TXT name mapper.)
    - the zone, its settings and its bot management, as
      [`provider-cloudflare`](https://github.com/devantler-tech/provider-cloudflare) managed
      resources;
@@ -68,7 +72,9 @@ manages the tokens.
      one has finished, with no older apply queued or running. All three go through the guarded
      `dns-apply` workflow. Its handover validator
      admits only A, AAAA and CNAME records without underscores today. So the first handover of
-     an MX, TXT or underscore-named record widens it, and keeps its ownership checks.
+     an MX, TXT or underscore-named record widens it, and keeps its ownership checks. (Widened
+     on 2026-12-14 to TXT records and underscore names. No MX record is handed over: the only
+     one is at the apex, which never moves to external-dns, see decision 2.)
    - **Every other object** stays Observe-only in Crossplane until the change that deletes the
      OpenTofu apply workflows has merged, with no apply queued or running when it lands. Every
      apply is a manual dispatch from `main`, so once the workflows are gone from `main`, none
