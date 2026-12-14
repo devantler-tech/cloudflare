@@ -65,6 +65,7 @@
     "redirs",
     "Rsje",
     "rtrimstr",
+    "runuser",
     "shellcheck",
     "shfmt",
     "shlib",

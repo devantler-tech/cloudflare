@@ -16,7 +16,7 @@ case "$#:${1:-}" in
   *) refuse ;;
 esac
 [[ -f "$2" && ! -L "$2" && -s "$2" && $(wc -c <"$2") -le 4096 &&
-  "$3" =~ ^[1-9][0-9]{0,5}$ ]] || refuse
+"$3" =~ ^[1-9][0-9]{0,5}$ ]] || refuse
 ttl=$3
 ((ttl <= 604800)) || refuse
 scope=$(jq -cejS -s --argjson ttl "$ttl" '
@@ -46,7 +46,7 @@ stage=approval
 [[ ${RECOVERY_R2_MINT_APPROVED:-no} == yes && "$4" == "$pin" ]] || refuse
 account=$(jq -er '.account_id' <<<"$scope") || refuse
 approval_end=$(jq -er '.approval_expires_utc|fromdateiso8601' <<<"$scope") || refuse
-(( $(date -u +%s) + ttl <= approval_end )) || refuse
+(($(date -u +%s) + ttl <= approval_end)) || refuse
 
 stage=volatile_storage
 volatile=$5
@@ -76,7 +76,7 @@ jq -cej --slurpfile parent "$work/parent.json" '.request + {parentAccessKeyId:$p
   <<<"$scope" >"$work/request.json" || refuse
 
 stage=approval
-lease_end=$(( $(date -u +%s) + ttl ))
+lease_end=$(($(date -u +%s) + ttl))
 ((lease_end <= approval_end)) || refuse
 stage=provider
 unset CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR SSLKEYLOGFILE QLOGDIR
