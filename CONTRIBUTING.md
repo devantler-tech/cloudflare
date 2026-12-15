@@ -16,6 +16,8 @@ credentials or access to the maintainers' infrastructure.
 
 You need Git, [OpenTofu](https://opentofu.org/docs/intro/install/) on the 1.12
 line, [ShellCheck](https://github.com/koalaman/shellcheck#installing), `jq`, age,
+`kubectl` with its built-in Kustomize, [yq](https://github.com/mikefarah/yq) v4.44
+or newer,
 a POSIX shell, and network access to `registry.opentofu.org` and to GitHub's
 release downloads. There are no submodules.
 
