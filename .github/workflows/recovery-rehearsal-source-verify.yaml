@@ -1,0 +1,52 @@
+name: Verify the existing recovery rehearsal source
+
+"on":
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type VERIFY_REHEARSAL_SOURCE to verify the existing private rehearsal bucket
+        required: true
+        type: string
+      checkpoint_sha256:
+        description: SHA-256 of the retained and independently authenticated state manifest
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-bootstrap-migration
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify the bucket without changing its configuration
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Require a first attempt on current signed main by the approved operator
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main &&
+            "$GITHUB_REPOSITORY" == devantler-tech/cloudflare && "$GITHUB_ACTOR" == devantler &&
+            "$GITHUB_RUN_ATTEMPT" == 1 && "$RUNNER_ENVIRONMENT" == github-hosted &&
+            "$CONFIRMATION" == VERIFY_REHEARSAL_SOURCE ]]
+          main=$(gh api repos/devantler-tech/cloudflare/commits/main --jq 'select(.commit.verification.verified==true)|.sha')
+          [[ "$main" == "$GITHUB_SHA" ]]
+
+      - name: Check out the confirmed immutable source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Read and verify the scoped bucket protections
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          CHECKPOINT_SHA256: ${{ inputs.checkpoint_sha256 }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_BOOTSTRAP_CONFIGURATION: ${{ secrets.CLOUDFLARE_BOOTSTRAP_CONFIGURATION }}
+        run: bash scripts/verify-recovery-rehearsal-source.sh "$GITHUB_WORKSPACE"

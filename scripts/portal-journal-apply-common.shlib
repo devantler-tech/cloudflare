@@ -86,6 +86,26 @@ portal_journal_plan_receipt() (
 # carry its 30-day lock. The recovery and witness buckets must permit their
 # owners to remove objects. The provisioned witness and rehearsal control URLs
 # must be disabled. Both rehearsal bucket profiles have no custom domains.
+portal_journal_read_live_protection() {
+  local profile=$1 bucket=$2 scratch=$3 jurisdiction domain='' custom_domains=''
+  local -a jurisdiction_header
+  jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
+  mapfile -t jurisdiction_header < <(bucket_jurisdiction_header "$jurisdiction")
+  [[ $(request GET "r2/buckets/$bucket" "$scratch/bucket.json" "${jurisdiction_header[@]}") == 200 &&
+  $(request GET "r2/buckets/$bucket/lock" "$scratch/lock.json" "${jurisdiction_header[@]}") == 200 &&
+  $(request GET "r2/buckets/$bucket/lifecycle" "$scratch/lifecycle.json" "${jurisdiction_header[@]}") == 200 ]] || return 1
+  if [[ $profile == witness-discovery || $profile == portal-rehearsal-control || $profile == platform-recovery-rehearsal ]]; then
+    domain="$scratch/managed-domain.json"
+    [[ $(request GET "r2/buckets/$bucket/domains/managed" "$domain" "${jurisdiction_header[@]}") == 200 ]] || return 1
+  fi
+  if [[ $profile == portal-rehearsal-control || $profile == platform-recovery-rehearsal ]]; then
+    custom_domains="$scratch/custom-domains.json"
+    [[ $(request GET "r2/buckets/$bucket/domains/custom" "$custom_domains" "${jurisdiction_header[@]}") == 200 ]] || return 1
+  fi
+  portal_journal_live_protection "$profile" "$bucket" "$scratch/bucket.json" "$scratch/lock.json" \
+    "$scratch/lifecycle.json" "$domain" "$custom_domains"
+}
+
 portal_journal_live_protection() {
   local profile=$1 bucket=$2 properties=$3 lock=$4 lifecycle=$5 domain=${6:-} custom_domains=${7:-} file jurisdiction
   jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
@@ -118,8 +138,17 @@ portal_journal_live_protection() {
     jq -e '.success==true and (.errors==null or .errors==[]) and .result.domains==[]' \
       "$custom_domains" >/dev/null 2>&1 || return 1
   fi
-  jq -e --arg profile "$profile" '.result | (if has("rules") then .rules else [] end) |
-    type=="array" and (if $profile=="platform-recovery-rehearsal" then length==0
+  jq -e --arg profile "$profile" '
+    def default_multipart_abort:
+      type=="object" and (del(.deleteObjectsTransition,.storageClassTransitions)|keys)==
+        ["abortMultipartUploadsTransition","conditions","enabled","id"] and
+      (.id|type=="string" and length>0) and .enabled==true and
+      (.conditions=={} or .conditions=={prefix:""}) and
+      .abortMultipartUploadsTransition=={condition:{type:"Age",maxAge:604800}} and
+      .deleteObjectsTransition==null and (.storageClassTransitions==null or .storageClassTransitions==[]);
+    .result | (if has("rules") then .rules else [] end) |
+    type=="array" and (if $profile=="platform-recovery-rehearsal" then
+        length==0 or (length==1 and (.[0]|default_multipart_abort))
       else all(.[]; (.enabled|type=="boolean") and (.enabled==false or .deleteObjectsTransition==null)) end)' \
     "$lifecycle" >/dev/null 2>&1
 }

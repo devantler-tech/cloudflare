@@ -577,6 +577,16 @@ paired configuration. If the apply fails part-way, retain and inspect any
 `unsaved` capture as well as the remote `after` capture. Resolve custody and
 the provider result before another apply. Do not retry an uncertain create.
 
+For `platform-recovery-rehearsal`, Cloudflare's default seven-day cleanup of
+incomplete multipart uploads can remain enabled. The bucket must have no rule
+that expires completed objects or changes their storage class. When the
+bucket already exists, retain its independently authenticated checkpoint and
+update the paired private configuration input. Dispatch **Verify the existing
+recovery rehearsal source** from reviewed signed main with that checkpoint
+manifest's SHA-256 and `VERIFY_REHEARSAL_SOURCE`. This check sends five GET
+requests for the bucket and its protections. The bucket addition workflow is
+reserved for an absent bucket.
+
 Storage provisioning alone does not activate customer removal. The portal and
 recovery jobs require separate bucket-scoped credentials and a successful
 fictional deletion and restore test against the registered journal. The
