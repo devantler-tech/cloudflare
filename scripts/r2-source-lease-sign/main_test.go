@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ func TestSignRecoveryLease(t *testing.T) {
 			Bucket: "fixture-source-recovery", Scope: "object-read-only", TTLSeconds: 900,
 			Paths: objectScope{
 				Prefixes: []string{"openbao-unseal/", "fixture/kopia/private-mail/"},
-				Objects:  []string{"snapshot", "backup", "podvolumes"},
+				Objects:  []string{"snapshot", "backup", "volume-receipts"},
 			},
 		},
 		Parent: parentCredential{
@@ -37,10 +39,16 @@ func TestSignRecoveryLease(t *testing.T) {
 		t.Fatal("incorrect session token encoding")
 	}
 	// This independent test vector includes the R2 audience, exact paths, and absolute expiry.
-	const signature = "igwDvX6FG1-MYSHExWpRJCYSPqYL0Vn34G5XW03j95g"
-	const derivedSecret = "bdc64916b1384b7553f4aabc3ca653fbeed27bdaafe9bbcb22b4464fceba5771"
-	jwt := strings.Split(string(token), ".")
-	if len(jwt) != 3 || jwt[0] != "jwt/eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" || jwt[2] != signature || result.SecretAccessKey != derivedSecret {
+	const signature = "LpErXO1tm1DXIjbvFS9TLcMTR4OW0eRQby5J4iJj5tc"
+	jwt, ok := strings.CutPrefix(string(token), "jwt/")
+	parts := strings.Split(jwt, ".")
+	if !ok || len(parts) != 3 {
+		t.Fatal("incorrect JWT envelope")
+	}
+	header, err := base64.RawURLEncoding.DecodeString(parts[0])
+	digest := sha256.Sum256([]byte(jwt))
+	if err != nil || string(header) != `{"alg":"HS256","typ":"JWT"}` ||
+		parts[2] != signature || result.SecretAccessKey != hex.EncodeToString(digest[:]) {
 		t.Fatal("credentials do not match the reviewed R2 signing format")
 	}
 	if _, err := sign(req, issued.Add(time.Second)); err == nil {
