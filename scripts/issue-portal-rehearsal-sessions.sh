@@ -124,6 +124,7 @@ rehearsal_authorization "$authorization" "$PLATFORM_RUN" "$platform_head" "$GITH
 [[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ &&
   $journal_bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $journal_bucket != "$rehearsal_control_bucket" &&
   $journal_bucket != cloudflare-bootstrap-state && $journal_bucket != platform-recovery &&
+  $journal_bucket != platform-recovery-rehearsal &&
   $journal_bucket != world-at-ruin-witness-discovery ]] || fail provider-configuration
 
 provider_request() {

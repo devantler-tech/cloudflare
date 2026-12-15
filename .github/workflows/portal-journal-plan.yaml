@@ -11,6 +11,7 @@ name: Portal journal plan
           - portal-journal
           - portal-rehearsal-control
           - platform-recovery
+          - platform-recovery-rehearsal
           - witness-discovery
       confirmation:
         description: Type PLAN_PORTAL_JOURNAL to prepare an encrypted storage proposal

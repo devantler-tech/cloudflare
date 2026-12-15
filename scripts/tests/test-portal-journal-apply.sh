@@ -565,4 +565,21 @@ require_no_apply
 require_refusal live-protection custom-control recover "$control_receipt" "$scratch/after.json"
 require_no_apply
 printf '%s\n' 'PASS: the control apply creates the EU bucket and recovery requires private managed and custom domain readback.'
+
+fixture_bucket=platform-recovery-rehearsal
+jq -n --arg name "$fixture_bucket" '{success:true,errors:[],result:{name:$name,jurisdiction:"default",storage_class:"Standard"}}' >"$scratch/fixture-bucket.json"
+printf '%s\n' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$scratch/fixture-rules.json"
+printf '%s\n' '{"success":true,"errors":[],"result":{"enabled":false}}' >"$scratch/fixture-managed.json"
+printf '%s\n' '{"success":true,"errors":[],"result":{"domains":[]}}' >"$scratch/fixture-custom.json"
+fixture_protection=("$fixture_bucket" "$fixture_bucket" "$scratch/fixture-bucket.json" "$scratch/fixture-rules.json"
+  "$scratch/fixture-rules.json" "$scratch/fixture-managed.json" "$scratch/fixture-custom.json")
+portal_journal_live_protection "${fixture_protection[@]}"
+jq '.result.enabled=true' "$scratch/fixture-managed.json" >"$scratch/fixture-public.json"
+if portal_journal_live_protection "${fixture_protection[@]:0:5}" "$scratch/fixture-public.json" "$scratch/fixture-custom.json"; then exit 1; fi
+jq '.result.domains=[{domain:"example.invalid"}]' "$scratch/fixture-custom.json" >"$scratch/fixture-domains.json"
+if portal_journal_live_protection "${fixture_protection[@]:0:6}" "$scratch/fixture-domains.json"; then exit 1; fi
+jq '.result.rules=[{enabled:true,storageClassTransitions:[{storageClass:"InfrequentAccess"}]}]' \
+  "$scratch/fixture-rules.json" >"$scratch/fixture-transition.json"
+if portal_journal_live_protection "${fixture_protection[@]:0:4}" "$scratch/fixture-transition.json" "${fixture_protection[@]:5}"; then exit 1; fi
+printf '%s\n' 'PASS: recovery rehearsal readback rejects managed and custom domains and lifecycle rules.'
 printf '%s\n' 'PASS: the protected journal apply verifies authority, preserves encrypted outcomes and independently proves recovery without another apply.'
