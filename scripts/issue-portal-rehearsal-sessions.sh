@@ -121,54 +121,16 @@ unset github_token
   fail issue-output
 rehearsal_authorization "$authorization" "$PLATFORM_RUN" "$platform_head" "$GITHUB_RUN_ID" &&
   [[ $(state_hash "$authorization") == "$AUTHORIZATION_SHA256" ]] || fail authorization
-[[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ &&
-  $journal_bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $journal_bucket != "$rehearsal_control_bucket" &&
-  $journal_bucket != cloudflare-bootstrap-state && $journal_bucket != platform-recovery &&
-  $journal_bucket != platform-recovery-rehearsal &&
-  $journal_bucket != world-at-ruin-witness-discovery ]] || fail provider-configuration
+rehearsal_provider_configuration_valid "$provider_token" "$journal_bucket" || fail provider-configuration
+account=$(rehearsal_provider_account "$provider_token" "$scratch") || fail account
+[[ $(rehearsal_scope_digest "$account" "$journal_bucket") == "$(jq -er .journalScopeSha256 "$authorization")" &&
+$(rehearsal_scope_digest "$account" "$rehearsal_control_bucket") == "$(jq -er .controlScopeSha256 "$authorization")" ]] || fail scope
 
-provider_request() {
-  local method=$1 url=$2 file=$3 body=${4:-} jurisdiction=${5:-}
-  local -a arguments=(--request "$method" --url "$url")
-  if [[ -n $body ]]; then arguments+=(--header 'Content-Type: application/json' --data-binary "@$body"); fi
-  if [[ -n $jurisdiction ]]; then arguments+=(--header 'cf-r2-jurisdiction: eu'); fi
-  printf 'header = "Authorization: Bearer %s"\n' "$provider_token" |
-    curl --disable --config - --fail --silent --proto '=https' --noproxy '*' --max-redirs 0 \
-      --connect-timeout 5 --max-time 15 --max-filesize 32768 --output "$file" "${arguments[@]}" 2>/dev/null &&
-    state_unique_json "$file" &&
-    jq -e '.success==true and (.errors==null or .errors==[])' "$file" >/dev/null 2>&1
-}
+rehearsal_verify_journal_bucket "$provider_token" "$account" "$journal_bucket" "$scratch" || fail journal
+rehearsal_verify_control_bucket "$provider_token" "$account" "$scratch" || fail control
 
-provider_api=https://api.cloudflare.com/client/v4
-provider_request GET "$provider_api/zones?name=devantler.tech&per_page=50" "$scratch/zone.json" || fail account
-account=$(jq -er '
-  select(.result_info.total_count==1 and .result_info.total_pages==1 and (.result|type=="array" and length==1)) |
-  .result[0] | select(.name=="devantler.tech" and .status=="active") | .account.id |
-  select(type=="string" and test("\\A[a-f0-9]{32}\\z"))
-' "$scratch/zone.json" 2>/dev/null) || fail account
-scope_digest() {
-  local result
-  result=$(printf '%s' "$account/$1" | shasum -a 256) && printf '%s' "${result%% *}"
-}
-[[ $(scope_digest "$journal_bucket") == "$(jq -er .journalScopeSha256 "$authorization")" &&
-$(scope_digest "$rehearsal_control_bucket") == "$(jq -er .controlScopeSha256 "$authorization")" ]] || fail scope
-
-r2_api="$provider_api/accounts/$account/r2"
-provider_request GET "$r2_api/buckets/$journal_bucket" "$scratch/journal.json" '' eu || fail journal
-provider_request GET "$r2_api/buckets/$journal_bucket/lock" "$scratch/lock.json" '' eu || fail journal
-provider_request GET "$r2_api/buckets/$journal_bucket/lifecycle" "$scratch/lifecycle.json" '' eu || fail journal
-portal_journal_live_protection portal-journal "$journal_bucket" "$scratch/journal.json" "$scratch/lock.json" "$scratch/lifecycle.json" ||
-  fail journal
-
-provider_request GET "$r2_api/buckets/$rehearsal_control_bucket" "$scratch/control.json" '' eu || fail control
-provider_request GET "$r2_api/buckets/$rehearsal_control_bucket/domains/managed" "$scratch/managed.json" '' eu || fail control
-provider_request GET "$r2_api/buckets/$rehearsal_control_bucket/domains/custom" "$scratch/domains.json" '' eu || fail control
-jq -e --arg bucket "$rehearsal_control_bucket" \
-  '.result | .name==$bucket and .jurisdiction=="eu" and .storage_class=="Standard"' "$scratch/control.json" >/dev/null 2>&1 || fail control
-jq -e '.result.enabled==false' "$scratch/managed.json" >/dev/null 2>&1 || fail control
-jq -e '.result.domains==[]' "$scratch/domains.json" >/dev/null 2>&1 || fail control
-
-provider_request GET "$provider_api/accounts/$account/tokens/verify" "$scratch/parent.json" || fail parent
+r2_api="$rehearsal_provider_api/accounts/$account/r2"
+rehearsal_provider_request "$provider_token" GET "$rehearsal_provider_api/accounts/$account/tokens/verify" "$scratch/parent.json" || fail parent
 parent=$(jq -er '.result | select(.status=="active") | .id | select(type=="string" and test("\\A[a-f0-9]{32}\\z"))' \
   "$scratch/parent.json" 2>/dev/null) || fail parent
 
@@ -177,7 +139,7 @@ expires=$(jq -nr --argjson ttl "$rehearsal_session_seconds" '(now|floor)+$ttl | 
 for role in writer reader; do
   rehearsal_session_request "$account" "$journal_bucket" "$rehearsal_control_bucket" "$parent" "$PLATFORM_RUN" "$role" \
     >"$scratch/request.json" || fail session-request
-  provider_request POST "$r2_api/temp-access-credentials" "$scratch/$role.json" "$scratch/request.json" eu || fail session
+  rehearsal_provider_request "$provider_token" POST "$r2_api/temp-access-credentials" "$scratch/$role.json" "$scratch/request.json" eu || fail session
   backend_session "$scratch/$role.json" || fail session
   jq -e --arg parent "$parent" '.result.accessKeyId != $parent' "$scratch/$role.json" >/dev/null 2>&1 ||
     fail session
