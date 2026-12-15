@@ -1,0 +1,85 @@
+---
+# The account's R2 buckets, each found by its name, as main.tf declares them
+# (cloudflare_r2_bucket.buckets) with the private configuration's settings.
+#
+# Until OpenTofu is deleted (ADR 0003, decision 5), Crossplane only observes
+# them (managementPolicies): it changes nothing, and the provider's token can
+# only read them. A bucket never gets the Delete management policy, which
+# replaces OpenTofu's prevent_destroy.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2Bucket
+metadata:
+  name: cloudflare-bootstrap-state
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: cloudflare-bootstrap-state
+    jurisdiction: default
+    storageClass: Standard
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2Bucket
+metadata:
+  name: platform-recovery
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: platform-recovery
+    jurisdiction: default
+    storageClass: Standard
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2Bucket
+metadata:
+  name: platform-recovery-rehearsal
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: platform-recovery-rehearsal
+    jurisdiction: default
+    storageClass: Standard
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2Bucket
+metadata:
+  name: portal-rehearsal-control
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: portal-rehearsal-control
+    jurisdiction: eu
+    storageClass: Standard
+---
+# The portal's account-removal journal. Its name stays private, as the README
+# keeps it (CLOUDFLARE_PORTAL_JOURNAL_BUCKET): OpenBao holds it, and the
+# platform's Flux Kustomization substitutes the variable below after build.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2Bucket
+metadata:
+  name: portal-journal
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: ${CLOUDFLARE_PORTAL_JOURNAL_BUCKET}
+    jurisdiction: eu
+    storageClass: Standard
