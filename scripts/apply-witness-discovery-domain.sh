@@ -55,8 +55,8 @@ witness_trial_configuration retire "$private" >"$desired" || stop
 account=$(jq -er .account_id "$private") || stop
 account_digest=$(printf '%s' "$account" | shasum -a 256) || stop
 account_digest=${account_digest%% *}
-retained="$root/recovery/backend-source/manifest.json"
-retained_sha=$(jq -er .statePlaintextSha256 "$retained") || stop
+retained_path=recovery/backend-source/manifest.json
+retained_manifest="$root/$retained_path"
 
 github_api() { gh api --hostname github.com "repos/devantler-tech/cloudflare/$1" 2>/dev/null; }
 source_is_current() {
@@ -102,10 +102,22 @@ if [[ $phase == recover ]]; then
     (.status=="ahead" or .status=="identical") and .merge_base_commit.sha==$sha
     and .merge_base_commit.commit.verification.verified==true
   ' >/dev/null || stop
+  # A newer custody package admits the current workspace. The checkpoint
+  # still belongs to the retained generation at the signed trial revision.
+  if [[ $trial_source != "$GITHUB_SHA" ]]; then
+    retained_manifest="$scratch/trial-retained-manifest.json"
+    github_api "contents/$retained_path?ref=$trial_source" | jq -je --arg path "$retained_path" '
+      select(.type=="file" and .path==$path and .encoding=="base64" and
+        (.size|type=="number" and .>0 and .<=8192))
+      | .content | strings | gsub("[\r\n]";"") | @base64d
+    ' >"$retained_manifest" || stop
+  fi
   gh run download "$trial_run" --repo devantler-tech/cloudflare --name witness-private-checkpoint \
     --dir "$scratch/checkpoint" >/dev/null 2>&1 || stop
   receipt="$scratch/checkpoint/witness-checkpoint.json"
 fi
+state_unique_json "$retained_manifest" || stop
+retained_sha=$(jq -er '.statePlaintextSha256 | strings | select(test("\\A[a-f0-9]{64}\\z"))' "$retained_manifest") || stop
 
 if [[ $phase != checkpoint ]]; then
   [[ -f $receipt && ! -L $receipt && $(wc -c <"$receipt") -le 8192 ]] || stop
