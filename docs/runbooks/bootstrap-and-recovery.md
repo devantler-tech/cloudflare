@@ -617,8 +617,10 @@ For an interrupted run with the receipt, dispatch mode `recover` with
 `RECOVER_WITNESS_DISCOVERY`, the current custody run ID and the failed or
 cancelled trial run ID. The workflow uses that run's protected checkpoint to
 verify that only the managed URL could have changed, then retires it and cleans
-up the objects owned by that run. If retirement took effect before its state
-write, the workflow reapplies the same private setting and saves it through
+up the objects owned by that run. Recovery authenticates the checkpoint against
+the retained generation at the original signed trial revision. The current
+custody check still verifies the active workspace. If retirement took effect
+before its state write, the workflow reapplies the private setting through
 OpenTofu. If publication took effect before its state write, the authenticated
 state is already private. The workflow requires a zero-change locked plan and
 disables only the checkpointed development URL in the Cloudflare API. It then
