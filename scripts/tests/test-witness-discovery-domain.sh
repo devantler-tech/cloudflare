@@ -243,8 +243,7 @@ jq -e '.resources[1].instances[0].attributes.enabled==true' "$fixture/live.json"
 # interrupted trial is still authenticated by its original signed source.
 jq '.serial+=1' "$fixture/baseline.json" >"$fixture/later-generation.json"
 retain_generation "$fixture/later-generation.json" "$recovery_source"
-[[ $(jq -er .statePlaintextSha256 "$fixture/trial-manifest.json") != \
-  "$(jq -er .statePlaintextSha256 "$fixture/custody/recovery/manifest.json")" ]]
+[[ $(jq -er .statePlaintextSha256 "$fixture/trial-manifest.json") != "$(jq -er .statePlaintextSha256 "$fixture/custody/recovery/manifest.json")" ]]
 if execute recover missing-source-manifest missing-source-manifest "$recovery_source"; then exit 1; fi
 [[ ! -e $fixture/missing-source-manifest ]]
 grep -Fxq 'WITNESS_DISCOVERY_DOMAIN=UNVERIFIED stage=receipt' "$fixture/error"
