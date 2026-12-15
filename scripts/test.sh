@@ -33,6 +33,7 @@ bash scripts/tests/test-bootstrap-apply-input.sh
 bash scripts/tests/test-bootstrap-state-publication.sh
 bash scripts/tests/test-bootstrap-apply-lifecycle.sh
 bash scripts/tests/test-r2-backend-input.sh
+GOWORK=off GOFLAGS='' GOTOOLCHAIN=local go test -count=1 ./scripts/r2-source-lease-sign
 bash scripts/tests/test-r2-recovery-source-lease.sh
 bash scripts/tests/test-native-state-lock.sh
 bash scripts/tests/test-native-state-migration.sh

@@ -38,15 +38,14 @@ declarative owner.
 
 Use the same private source plan that the Platform collector will receive.
 Choose a lease duration that fits the approved collection window and the
-expected time to copy the encrypted Kopia repository. Allow at least 26
-seconds beyond the requested lifetime for the provider call and clock
-rounding. The request keeps the exact lifetime from the reviewed scope.
+expected time to copy the encrypted Kopia repository. The rendered scope
+binds the local signing method, exact lifetime and approval deadline.
 
 ```sh
 bash scripts/r2-recovery-source-lease.sh render "$SOURCE_PLAN" "$LEASE_SECONDS"
 ```
 
-The offline output includes a digest and the proposed provider request.
+The offline output includes a digest and the proposed lease scope.
 Review the account, bucket, read-only permission, lifetime, two exact backup
 receipt paths, exact Raft snapshot path, unseal inventory prefix and mail
 Kopia repository prefix. Approve the exact scope digest and expected
@@ -57,37 +56,44 @@ additional credential requires separate approval.
 
 ## Hand the lease to the publisher
 
-On the approved independent Linux publisher, create an owner-only directory
-on its private tmpfs. The existing private credential store supplies
-a JSON record on descriptor 4 with the Cloudflare API bearer, the
-parent R2 access key ID and the existing Kopia repository password, under
-`api_token`, `parent_access_key_id` and `kopia_password`. Supply that
-descriptor directly from the credential store. Keep the parent material
-out of the agent's invocation and output.
+Build the signer for the approved Linux publisher from the same reviewed
+revision as the broker. Record and verify the binary digest in the publisher
+release. The standard library build uses no Cloudflare access.
+
+```sh
+GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath \
+  -o "$R2_LEASE_SIGNER" ./scripts/r2-source-lease-sign
+```
+
+On the publisher, create an owner-only directory on its private tmpfs.
+The existing private credential store supplies a JSON record on descriptor
+4 under `parent_access_key_id`, `parent_secret_access_key` and `kopia_password`.
+Use the S3 credential pair of the scoped read-only parent. Supply the
+descriptor directly from the store. Keep the parent material out of the
+agent's invocation and output.
 
 ```sh
 RECOVERY_R2_MINT_APPROVED=yes bash scripts/r2-recovery-source-lease.sh mint \
-  "$SOURCE_PLAN" "$LEASE_SECONDS" "$APPROVED_SCOPE_SHA256" "$PRIVATE_TMPFS_DIR" 4<&"$PARENT_LEASE_FD"
+  "$SOURCE_PLAN" "$LEASE_SECONDS" "$APPROVED_SCOPE_SHA256" "$PRIVATE_TMPFS_DIR" \
+  "$R2_LEASE_SIGNER" 4<&"$PARENT_LEASE_FD"
 ```
 
 `R2_RECOVERY_SOURCE=LEASE_READY` confirms a mode-`0600`
 `r2-source-lease.json` in the supplied directory. The credential broker
 hands that file to the Platform collector as descriptor 4. Remove it after
-the collector exits. The collector deadline uses the request start. Cloudflare
-starts the lifetime at issuance and returns no expiration timestamp. The broker
-only hands off a lease when the lifetime measured from response receipt also
-fits the approval window. Treat a provider timeout as an unknown issuance
-result and check parent credential custody before retrying. Keep the CLI
-response and raw request private.
+the collector exits. The signer sets the absolute expiry in the signed token
+and refuses to sign when the approved lifetime would end after the approved
+deadline. The collector receives that same expiry. The publisher signs
+locally without calling the Cloudflare management API. The collector uses
+the Cloudflare S3 endpoint for object access. [Cloudflare local signing](https://developers.cloudflare.com/r2/examples/authenticate-r2-temp-credentials/#generate-locally-client-side-signing)
 
-The synthetic fixture verifies the exact provider request, delayed response,
-conservative expiry, private handoff and refusal before provider contact when
-the approval window or digest is insufficient. A local integration passed the
-broker handoff to the Platform collector and used native Kopia to recover the
-earlier selected synthetic mailbox message.
+The synthetic checks verify the token encoding, signature, absolute expiry,
+private handoff and refusal when the approval window or digest is insufficient.
+The Platform collector uses the same handoff format as the local integration
+that recovered the selected earlier synthetic mailbox message with native Kopia.
 
 Before using the live path, verify the existing parent permission
 and test that the temporary lease can enumerate its two approved prefixes,
 read the exact objects and cannot read another prefix or write an isolated
-test object. Exercise the expired-lease denial under the same rehearsal
-approval. [Cloudflare temporary credential API](https://developers.cloudflare.com/api/r2/temporary-credentials/methods/create/)
+test object. Check the provider's expired-lease denial against the signed
+expiry under the same rehearsal approval. [Cloudflare temporary credentials](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/)
