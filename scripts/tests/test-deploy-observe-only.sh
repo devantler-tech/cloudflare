@@ -15,16 +15,16 @@ trap 'rm -rf "$scratch"' EXIT
 observe_only() {
   awk '
     function check() {
-      if (cf && !(npol == 1 && pol == "Observe" && !other))
+      if (cf && !(policy_count == 1 && pol == "Observe" && !other))
         { print file ": " kind "/" name; bad = 1 }
     }
-    FNR == 1 || /^---/ { check(); file = FILENAME; cf = 0; kind = ""; name = ""; inpol = 0; npol = 0; pol = ""; other = 0 }
+    FNR == 1 || /^---/ { check(); file = FILENAME; cf = 0; kind = ""; name = ""; in_policies = 0; policy_count = 0; pol = ""; other = 0 }
     /^apiVersion: cloudflare\.m\.crossplane\.io\// { cf = 1 }
     /^kind: / { kind = $2 }
     /^  name: / && name == "" { name = $2 }
-    inpol && /^    - / { npol++; pol = $2; next }
-    inpol { inpol = 0 }
-    /^  managementPolicies:/ { if ($0 ~ /^  managementPolicies:[[:space:]]*$/) inpol = 1; else other = 1 }
+    in_policies && /^    - / { policy_count++; pol = $2; next }
+    in_policies { in_policies = 0 }
+    /^  managementPolicies:/ { if ($0 ~ /^  managementPolicies:[[:space:]]*$/) in_policies = 1; else other = 1 }
     END { check(); exit bad }
   ' "$@"
 }
