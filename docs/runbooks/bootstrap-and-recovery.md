@@ -525,13 +525,16 @@ with the live zone and retain the one that matches.
 The portal journal workflows add one reviewed R2 bucket at a time. Choose the
 same `bucket` input in the plan and the apply: `portal-journal` (the private EU
 journal with its 30-day lock), `platform-recovery` (the platform's separate
-bucket for recovery data), or `witness-discovery` (the isolated SPIRE test
-bucket and its disabled development URL). The recovery and witness buckets
-use the default jurisdiction, automatic location and Standard class.
+bucket for recovery data), `platform-recovery-rehearsal` (the synthetic
+recovery source), or `witness-discovery` (the isolated SPIRE test bucket and
+its disabled development URL). The default-jurisdiction bucket profiles
+use automatic location and Standard class.
 Choose `portal-rehearsal-control` after retaining the portal journal to add
 the private EU control bucket for the fictional restore rehearsal. Recovery
 checks its jurisdiction, disabled development URL and empty custom domain
-list before the rehearsal can register its scope. Additions run one after
+list before the rehearsal can register its scope. The Platform rehearsal
+source also requires a disabled development URL and no custom domains.
+Additions run one after
 another. Retain the state from each apply before the next plan.
 
 Run **Check portal journal recovery custody** with `CHECK_PORTAL_JOURNAL_CUSTODY`
@@ -542,8 +545,8 @@ It does not replace independent authentication of a new recovery package.
 Run **Portal journal plan** with the chosen `bucket` and `PLAN_PORTAL_JOURNAL`
 at the signed main revision that will execute the apply. A successful first
 attempt must produce `encrypted-portal-journal-plan` with exactly two creates
-for the journal or witness, or one for the platform recovery or rehearsal
-control bucket. It allows zero updates or deletes. Record the SHA-256 of that
+for the journal or witness, or one for either Platform recovery bucket or
+the portal rehearsal control bucket. It allows zero updates or deletes. Record the SHA-256 of that
 artifact's `manifest.json` after download.
 
 The plan and apply bind to the same retained recovery manifest. A version 2

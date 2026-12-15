@@ -7,16 +7,16 @@ source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-backend
 # journal's name is private. The other reviewed additions have fixed names.
 bucket_profile() { bucket_profile_jurisdiction "${1:-}" >/dev/null; }
 bucket_profile_jurisdiction() {
-  case ${1:-} in portal-journal | portal-rehearsal-control) printf eu ;; platform-recovery | witness-discovery) printf default ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal | portal-rehearsal-control) printf eu ;; platform-recovery | platform-recovery-rehearsal | witness-discovery) printf default ;; *) return 1 ;; esac
 }
 bucket_profile_creates() {
-  case ${1:-} in portal-journal | witness-discovery) printf 2 ;; platform-recovery | portal-rehearsal-control) printf 1 ;; *) return 1 ;; esac
+  case ${1:-} in portal-journal | witness-discovery) printf 2 ;; platform-recovery | platform-recovery-rehearsal | portal-rehearsal-control) printf 1 ;; *) return 1 ;; esac
 }
 bucket_profile_name() {
   local profile=$1 private=${2:-}
   case $profile in
     portal-journal) printf '%s' "$private" ;;
-    platform-recovery | portal-rehearsal-control) printf '%s' "$profile" ;;
+    platform-recovery | platform-recovery-rehearsal | portal-rehearsal-control) printf '%s' "$profile" ;;
     witness-discovery) printf world-at-ruin-witness-discovery ;;
     *) return 1 ;;
   esac
@@ -45,7 +45,8 @@ portal_journal_configuration() {
   [[ $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != cloudflare-bootstrap-state ]] || return 1
   # Reserve the fixed names for their own profiles.
   if [[ $profile == portal-journal ]]; then
-    [[ $bucket != platform-recovery && $bucket != portal-rehearsal-control && $bucket != world-at-ruin-witness-discovery ]] || return 1
+    [[ $bucket != platform-recovery && $bucket != platform-recovery-rehearsal &&
+      $bucket != portal-rehearsal-control && $bucket != world-at-ruin-witness-discovery ]] || return 1
   else
     [[ $bucket == "$(bucket_profile_name "$profile")" ]] || return 1
   fi
@@ -75,7 +76,7 @@ bucket_provision_plan() {
       jq -se --arg account "$account" --arg operation provision \
         -f "$root/scripts/check-witness-discovery-plan.jq" "$plan"
       ;;
-    portal-journal | platform-recovery | portal-rehearsal-control)
+    portal-journal | platform-recovery | platform-recovery-rehearsal | portal-rehearsal-control)
       jq -se --arg account "$account" --arg bucket "$bucket" --arg profile "$profile" \
         -f "$root/scripts/check-portal-journal-plan.jq" "$plan"
       ;;

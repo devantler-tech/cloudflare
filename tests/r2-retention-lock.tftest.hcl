@@ -5,6 +5,29 @@ variables {
   zone_name  = "example.com"
 }
 
+run "isolate_recovery_rehearsal_source" {
+  command = plan
+
+  variables {
+    r2_buckets = merge(
+      { platform-recovery = {}, platform-backups = {} },
+      jsondecode(file("examples/recovery-rehearsal-source/rehearsal-source.tfvars.example.json")).r2_buckets
+    )
+  }
+
+  assert {
+    condition = alltrue([
+      cloudflare_r2_bucket.buckets["platform-recovery-rehearsal"].storage_class == "Standard",
+      cloudflare_r2_bucket.buckets["platform-recovery-rehearsal"].jurisdiction == "default",
+      length(cloudflare_r2_bucket_lifecycle.rules) == 0,
+      length(cloudflare_r2_bucket_lock.retention) == 0,
+      length(cloudflare_r2_managed_domain.witness_discovery) == 0,
+    ])
+    error_message = "The synthetic source uses a dedicated private Standard bucket with no retention lock."
+  }
+
+}
+
 run "protect_only_the_archive" {
   command = plan
 
@@ -44,6 +67,59 @@ run "reject_short_retention" {
     r2_buckets = {
       audit-archive = {
         retention_lock_days = 89
+      }
+    }
+  }
+
+  expect_failures = [var.r2_buckets]
+}
+
+run "protect_only_closed_recovery_generations" {
+  command = plan
+
+  variables {
+    r2_buckets = {
+      example-recovery-archive = {
+        jurisdiction                = "eu"
+        retention_lock_days         = 90
+        recovery_generation_archive = true
+      }
+      platform-recovery = {}
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      length(cloudflare_r2_bucket_lock.retention) == 1,
+      cloudflare_r2_bucket_lock.retention["example-recovery-archive"].rules[0].prefix == "generations/",
+      cloudflare_r2_bucket_lock.retention["example-recovery-archive"].rules[0].condition.max_age_seconds == 7776000,
+    ])
+    error_message = "Only closed generations in the explicit archive receive the scoped retention lock."
+  }
+}
+
+run "reject_opt_in_on_active_platform_backup_bucket" {
+  command = plan
+
+  variables {
+    r2_buckets = {
+      platform-recovery = {
+        retention_lock_days         = 90
+        recovery_generation_archive = true
+      }
+    }
+  }
+
+  expect_failures = [var.r2_buckets]
+}
+
+run "reject_archive_without_retention" {
+  command = plan
+
+  variables {
+    r2_buckets = {
+      example-recovery-archive = {
+        recovery_generation_archive = true
       }
     }
   }

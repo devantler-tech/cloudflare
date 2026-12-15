@@ -68,7 +68,7 @@ resource "cloudflare_r2_bucket_lock" "retention" {
   rules = [{
     id      = each.value.account_removal_journal ? "account-removal-retention" : "archive-retention"
     enabled = true
-    prefix  = ""
+    prefix  = each.value.recovery_generation_archive ? "generations/" : ""
     condition = {
       type            = "Age"
       max_age_seconds = each.value.retention_lock_days * 86400

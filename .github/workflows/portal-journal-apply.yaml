@@ -11,6 +11,7 @@ name: Provision the protected portal journal
           - portal-journal
           - portal-rehearsal-control
           - platform-recovery
+          - platform-recovery-rehearsal
           - witness-discovery
       custody_run:
         description: Successful portal journal custody check on the same signed main commit

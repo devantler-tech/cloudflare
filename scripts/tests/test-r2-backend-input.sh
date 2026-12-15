@@ -108,6 +108,15 @@ reject_derivation journal-and-recovery fixture-second-journal portal-journal 'a 
 reject_derivation recovery-eu fixture-portal-journal portal-journal 'an addition beside a misshapen recovery bucket'
 reject_derivation recovery portal-rehearsal-control portal-rehearsal-control 'a rehearsal control bucket without a journal'
 reject_derivation journal portal-rehearsal-control portal-journal 'the fixed control name used as a journal'
+reject_derivation recovery platform-recovery portal-journal 'the production recovery name used as a journal'
+reject_derivation journal platform-recovery-rehearsal portal-journal 'the fixed Platform rehearsal name used as a journal'
+portal_journal_configuration "$scratch/recovery" "$scratch/recovery.json" platform-recovery-rehearsal platform-recovery-rehearsal \
+  >"$scratch/recovery-then-rehearsal.json"
+jq -e --slurpfile retained "$scratch/recovery.json" \
+  --slurpfile example "$root/examples/recovery-rehearsal-source/rehearsal-source.tfvars.example.json" '
+  .r2_buckets["platform-recovery-rehearsal"] == $example[0].r2_buckets["platform-recovery-rehearsal"]
+  and del(.r2_buckets["platform-recovery-rehearsal"]) == $retained[0]
+' "$scratch/recovery-then-rehearsal.json" >/dev/null
 portal_journal_configuration "$scratch/journal" "$scratch/journal.json" portal-rehearsal-control portal-rehearsal-control \
   >"$scratch/journal-then-control.json"
 jq -e --slurpfile retained "$scratch/journal.json" '
