@@ -202,6 +202,19 @@ case "${curl_args[method]} ${curl_args[url]}" in
     jq -n --argjson domains "$domains" '{success:true,errors:[],result:{domains:$domains}}' >"${curl_args[output]}"
     printf 200
     ;;
+  "GET $prefix/r2/buckets/platform-recovery-rehearsal"*)
+    [[ -z ${curl_args[header]} ]]
+    case ${curl_args[url]#*"/buckets/platform-recovery-rehearsal"} in
+      '') reply=fixture-bucket.json ;;
+      /lock) reply=fixture-rules.json ;;
+      /lifecycle) reply=fixture-default-multipart.json ;;
+      /domains/managed) reply=fixture-managed.json ;;
+      /domains/custom) reply=fixture-custom.json ;;
+      *) exit 26 ;;
+    esac
+    cp -- "$base/$reply" "${curl_args[output]}"
+    printf 200
+    ;;
   'GET https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.r2.cloudflarestorage.com/cloudflare-bootstrap-state/cloudflare/production.tfstate')
     expected=$(printf '%s\n' 'user = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"' 'header = "x-amz-security-token: SYNTHETIC_SESSION_TOKEN"')
     [[ ${curl_args[signing]} == aws:amz:auto:s3 && ${curl_args[authorization]} == "$expected" ]]
@@ -574,6 +587,19 @@ printf '%s\n' '{"success":true,"errors":[],"result":{"domains":[]}}' >"$scratch/
 fixture_protection=("$fixture_bucket" "$fixture_bucket" "$scratch/fixture-bucket.json" "$scratch/fixture-rules.json"
   "$scratch/fixture-rules.json" "$scratch/fixture-managed.json" "$scratch/fixture-custom.json")
 portal_journal_live_protection "${fixture_protection[@]}"
+jq '.result.rules=[{id:"Default Multipart Abort Rule",enabled:true,conditions:{prefix:""},
+  abortMultipartUploadsTransition:{condition:{type:"Age",maxAge:604800}}}]' \
+  "$scratch/fixture-rules.json" >"$scratch/fixture-default-multipart.json"
+portal_journal_live_protection "${fixture_protection[@]:0:4}" "$scratch/fixture-default-multipart.json" "${fixture_protection[@]:5}"
+for mutation in '.result.rules[0].conditions.prefix="other/"' '.result.rules[0].enabled=false' \
+  '.result.rules[0].abortMultipartUploadsTransition.condition.maxAge=604799' '.result.rules += .result.rules' \
+  '.result.rules[0].deleteObjectsTransition={condition:{type:"Age",maxAge:86400}}' \
+  '.result.rules[0].storageClassTransitions=[{storageClass:"InfrequentAccess"}]' \
+  '.result.rules[0].unreviewedTransition={enabled:true}'; do
+  jq "$mutation" "$scratch/fixture-default-multipart.json" >"$scratch/fixture-other-lifecycle.json"
+  if portal_journal_live_protection "${fixture_protection[@]:0:4}" "$scratch/fixture-other-lifecycle.json" \
+    "${fixture_protection[@]:5}"; then exit 1; fi
+done
 jq '.result.enabled=true' "$scratch/fixture-managed.json" >"$scratch/fixture-public.json"
 if portal_journal_live_protection "${fixture_protection[@]:0:5}" "$scratch/fixture-public.json" "$scratch/fixture-custom.json"; then exit 1; fi
 jq '.result.domains=[{domain:"example.invalid"}]' "$scratch/fixture-custom.json" >"$scratch/fixture-domains.json"
@@ -581,5 +607,41 @@ if portal_journal_live_protection "${fixture_protection[@]:0:6}" "$scratch/fixtu
 jq '.result.rules=[{enabled:true,storageClassTransitions:[{storageClass:"InfrequentAccess"}]}]' \
   "$scratch/fixture-rules.json" >"$scratch/fixture-transition.json"
 if portal_journal_live_protection "${fixture_protection[@]:0:4}" "$scratch/fixture-transition.json" "${fixture_protection[@]:5}"; then exit 1; fi
-printf '%s\n' 'PASS: recovery rehearsal readback rejects managed and custom domains and lifecycle rules.'
+printf '%s\n' 'PASS: recovery rehearsal readback allows default multipart abort and rejects public access, object expiration and storage transitions.'
+
+jq --arg bucket "$fixture_bucket" '.r2_buckets[$bucket]={jurisdiction:"default",storage_class:"Standard"}' \
+  "$scratch/original.json" >"$scratch/rehearsal-configuration.json"
+rm -rf -- "$scratch/root/recovery/backend-source"
+bash "$root/scripts/prepare-state-recovery-package.sh" "$scratch/root" "$scratch/after.json" \
+  "$scratch/rehearsal-configuration.json" "$scratch/root/recovery/backend-source" "$main" "$apply_run" 2026-12-01T22:00:00Z >/dev/null
+checkpoint=$(state_hash "$scratch/root/recovery/backend-source/manifest.json")
+if [[ $(uname -s) != Linux ]]; then
+  fixture_portal_tmpfs "$scratch/bin" /dev/shm/cloudflare-rehearsal-source.XXXXXXXX
+  cat >"$scratch/bin/stat" <<'SH'
+#!/usr/bin/env bash
+if [[ $* == '-f -c %T /dev/shm' ]]; then
+  printf '%s\n' tmpfs
+else
+  exec /usr/bin/stat "$@"
+fi
+SH
+  chmod 700 "$scratch/bin/stat"
+fi
+verify_rehearsal() {
+  PATH="$scratch/bin:$PATH" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF=refs/heads/main \
+    GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR=devantler GITHUB_RUN_ATTEMPT=1 GITHUB_SHA="$main" \
+    GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/recovery-rehearsal-source-verify.yaml@refs/heads/main \
+    RUNNER_ENVIRONMENT=github-hosted CONFIRMATION=VERIFY_REHEARSAL_SOURCE CHECKPOINT_SHA256="$1" \
+    CLOUDFLARE_API_TOKEN=synthetic-cloudflare-apply-token CLOUDFLARE_BOOTSTRAP_CONFIGURATION="$2" \
+    bash "$root/scripts/verify-recovery-rehearsal-source.sh" "$scratch/root"
+}
+: >"$scratch/provider-calls"
+if verify_rehearsal "$receipt" "$(<"$scratch/rehearsal-configuration.json")" >"$scratch/verify.out" 2>&1 ||
+  verify_rehearsal "$checkpoint" "$(<"$scratch/original.json")" >"$scratch/verify.out" 2>&1; then exit 1; fi
+[[ ! -s $scratch/provider-calls ]]
+verify_rehearsal "$checkpoint" "$(<"$scratch/rehearsal-configuration.json")" >"$scratch/verify.out"
+grep -qx 'CLOUDFLARE_REHEARSAL_SOURCE=VERIFIED provider_writes=0' "$scratch/verify.out"
+diff -u <(printf 'GET r2/buckets/%s%s\n' "$fixture_bucket" '' "$fixture_bucket" /lock \
+  "$fixture_bucket" /lifecycle "$fixture_bucket" /domains/managed "$fixture_bucket" /domains/custom) "$scratch/provider-calls"
+printf '%s\n' 'PASS: the existing rehearsal source admits the authenticated checkpoint and makes exactly five fixed GET requests.'
 printf '%s\n' 'PASS: the protected journal apply verifies authority, preserves encrypted outcomes and independently proves recovery without another apply.'
