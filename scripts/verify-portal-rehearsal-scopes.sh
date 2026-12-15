@@ -35,7 +35,7 @@ if ! [[ -f ${GITHUB_EVENT_PATH:-} && ! -L $GITHUB_EVENT_PATH && $(wc -c <"$GITHU
 fi
 
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && ${RUNNER_TEMP:-} == /* &&
-  -d $RUNNER_TEMP && ! -L $RUNNER_TEMP ]] || fail source
+-d $RUNNER_TEMP && ! -L $RUNNER_TEMP ]] || fail source
 output="$RUNNER_TEMP/portal-rehearsal-scopes.age"
 [[ ! -e $output && ! -L $output ]] || fail receipt-output
 recovery_recipient_valid "${RECEIPT_RECIPIENT:-}" || fail recipient

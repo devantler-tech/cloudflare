@@ -213,7 +213,6 @@ GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts
 jq '.sender.id=296234498' "$GITHUB_EVENT_PATH" >"$base/wrong-sender.json"
 GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts/issue-portal-rehearsal-sessions.sh issue
 
-
 (
   export GITHUB_ACTOR=devantler GITHUB_ACTOR_ID=26203420
   export GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/verify-portal-rehearsal-scopes.yaml@refs/heads/main
