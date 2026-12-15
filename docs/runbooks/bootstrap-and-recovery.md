@@ -534,8 +534,7 @@ the private EU control bucket for the fictional restore rehearsal. Recovery
 checks its jurisdiction, disabled development URL and empty custom domain
 list before the rehearsal can register its scope. The Platform rehearsal
 source also requires a disabled development URL and no custom domains.
-Additions run one after
-another. Retain the state from each apply before the next plan.
+Additions run one after another. Retain the state from each apply before the next plan.
 
 Run **Check portal journal recovery custody** with `CHECK_PORTAL_JOURNAL_CUSTODY`
 at the signed main revision that will execute the apply. This checkpoints the
@@ -593,6 +592,22 @@ fictional deletion and restore test against the registered journal. The
 platform recovery bucket's own bucket-scoped credential is created by the
 maintainer, outside this repository; no workflow here creates or hands over a
 bucket credential.
+
+### Verify the rehearsal scopes
+
+An authorized operator or agent using the existing maintainer GitHub session can
+run **Verify portal rehearsal scopes** from signed `main`. Generate a dedicated
+age key for this receipt. Pass its public recipient as `receipt_recipient`,
+the verified commit as `expected_head`, and `VERIFY_PORTAL_REHEARSAL_SCOPES` as
+`confirmation`. The workflow reads the live retention and privacy controls
+before writing the encrypted `portal-rehearsal-scopes` artifact.
+
+Confirm the verification job succeeded on the first attempt at the expected
+commit. Download its artifact, check its published digest, and decrypt it
+locally with the temporary identity. Match the receipt's run and commit to the
+verified workflow. Pass its journal and control digests as the respective scope
+inputs to the protected Platform rehearsal through standard input. Keep the
+receipt and identity out of logs and remove the temporary files after dispatch.
 
 ## Exercise public witness discovery
 

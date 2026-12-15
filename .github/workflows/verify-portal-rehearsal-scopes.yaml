@@ -1,0 +1,69 @@
+---
+name: Verify portal rehearsal scopes
+
+"on":
+  # checkov:skip=CKV_GHA_7:The script binds the typed confirmation, immutable source and recipient to the protected dispatch.
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type VERIFY_PORTAL_REHEARSAL_SCOPES to read the approved journal and control scopes
+        required: true
+        type: string
+      expected_head:
+        description: Verified commit on the protected main branch
+        required: true
+        type: string
+      receipt_recipient:
+        description: Public age recipient dedicated to this receipt
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify the approved R2 scopes
+    if: >-
+      github.repository == 'devantler-tech/cloudflare' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == 1 && github.event.sender.type == 'User' &&
+      github.event.sender.login == 'devantler' && github.event.sender.id == 26203420 &&
+      github.sha == inputs.expected_head && inputs.confirmation == 'VERIFY_PORTAL_REHEARSAL_SCOPES'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the protected source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install the pinned encryption tool
+        run: |
+          set -euo pipefail
+          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 \
+            --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/age.tar.gz" \
+            https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$RUNNER_TEMP/age.tar.gz" | sha256sum --check --status
+          tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+
+      - name: Verify live protections and encrypt the scope receipt
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
+          RECEIPT_RECIPIENT: ${{ inputs.receipt_recipient }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_PORTAL_JOURNAL_BUCKET: ${{ secrets.CLOUDFLARE_PORTAL_JOURNAL_BUCKET }}
+        run: bash scripts/verify-portal-rehearsal-scopes.sh
+
+      - name: Retain the encrypted receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: portal-rehearsal-scopes
+          path: ${{ runner.temp }}/portal-rehearsal-scopes.age
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: false
+          compression-level: 0

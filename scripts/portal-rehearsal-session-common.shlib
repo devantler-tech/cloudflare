@@ -9,6 +9,64 @@ readonly rehearsal_platform_workflow=.github/workflows/verify-paired-portal-rest
 readonly rehearsal_control_bucket=portal-rehearsal-control
 readonly rehearsal_session_seconds=900
 
+readonly rehearsal_provider_api=https://api.cloudflare.com/client/v4
+
+rehearsal_provider_configuration_valid() {
+  local token=$1 bucket=$2
+  [[ ${#token} -ge 20 && ${#token} -le 512 && $token =~ ^[A-Za-z0-9._~+/-]+=*$ &&
+    $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != "$rehearsal_control_bucket" &&
+    $bucket != cloudflare-bootstrap-state && $bucket != platform-recovery &&
+    $bucket != platform-recovery-rehearsal && $bucket != world-at-ruin-witness-discovery ]]
+}
+
+rehearsal_provider_request() {
+  local token=$1 method=$2 url=$3 file=$4 body=${5:-} jurisdiction=${6:-}
+  local -a arguments=(--request "$method" --url "$url")
+  if [[ -n $body ]]; then arguments+=(--header 'Content-Type: application/json' --data-binary "@$body"); fi
+  if [[ -n $jurisdiction ]]; then arguments+=(--header 'cf-r2-jurisdiction: eu'); fi
+  printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl --disable --config - --fail --silent --proto '=https' --noproxy '*' --max-redirs 0 \
+      --connect-timeout 5 --max-time 15 --max-filesize 32768 --output "$file" "${arguments[@]}" 2>/dev/null &&
+    state_unique_json "$file" &&
+    jq -e '.success==true and (.errors==null or .errors==[])' "$file" >/dev/null 2>&1
+}
+
+rehearsal_provider_account() {
+  local token=$1 scratch=$2
+  rehearsal_provider_request "$token" GET "$rehearsal_provider_api/zones?name=devantler.tech&per_page=50" "$scratch/zone.json" &&
+    jq -er '
+      select(.result_info.total_count==1 and .result_info.total_pages==1 and (.result|type=="array" and length==1)) |
+      .result[0] | select(.name=="devantler.tech" and .status=="active") | .account.id |
+      select(type=="string" and test("\\A[a-f0-9]{32}\\z"))
+    ' "$scratch/zone.json" 2>/dev/null
+}
+
+rehearsal_scope_digest() {
+  local result
+  result=$(printf '%s/%s' "$1" "$2" | shasum -a 256) && printf '%s' "${result%% *}"
+}
+
+rehearsal_verify_journal_bucket() {
+  local token=$1 account=$2 bucket=$3 scratch=$4
+  local url="$rehearsal_provider_api/accounts/$account/r2/buckets/$bucket"
+  rehearsal_provider_request "$token" GET "$url" "$scratch/journal.json" '' eu &&
+    rehearsal_provider_request "$token" GET "$url/lock" "$scratch/lock.json" '' eu &&
+    rehearsal_provider_request "$token" GET "$url/lifecycle" "$scratch/lifecycle.json" '' eu &&
+    portal_journal_live_protection portal-journal "$bucket" "$scratch/journal.json" "$scratch/lock.json" "$scratch/lifecycle.json"
+}
+
+rehearsal_verify_control_bucket() {
+  local token=$1 account=$2 scratch=$3
+  local url="$rehearsal_provider_api/accounts/$account/r2/buckets/$rehearsal_control_bucket"
+  rehearsal_provider_request "$token" GET "$url" "$scratch/control.json" '' eu &&
+    rehearsal_provider_request "$token" GET "$url/domains/managed" "$scratch/managed.json" '' eu &&
+    rehearsal_provider_request "$token" GET "$url/domains/custom" "$scratch/domains.json" '' eu &&
+    jq -e --arg bucket "$rehearsal_control_bucket" \
+      '.result | .name==$bucket and .jurisdiction=="eu" and .storage_class=="Standard"' "$scratch/control.json" >/dev/null 2>&1 &&
+    jq -e '.result.enabled==false' "$scratch/managed.json" >/dev/null 2>&1 &&
+    jq -e '.result.domains==[]' "$scratch/domains.json" >/dev/null 2>&1
+}
+
 rehearsal_dispatch() {
   [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REF:-} == refs/heads/main &&
     ${GITHUB_REF_PROTECTED:-} == true && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
