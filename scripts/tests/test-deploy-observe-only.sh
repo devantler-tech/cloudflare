@@ -10,30 +10,28 @@ repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-# observe_only <file>...: prints every provider-cloudflare document that is not
-# observe-only, as <file>: <kind>/<name>. Returns 1 if there is one, and 2 if
-# yq cannot read a file, so a parse error never counts as a verdict. It reads
-# the parsed YAML, so quoting, spacing, comments and flow lists do not matter.
+# observe_only <kustomization dir>: renders the directory the way Flux does and
+# prints every provider-cloudflare resource in the result that is not
+# observe-only, as <kind>/<name>. Returns 1 if there is one, and 2 if the
+# directory does not render, so an error never counts as a verdict. Checking the
+# rendered resources means YAML quoting, comments, anchors and merge keys
+# resolve exactly as they do when the release is applied.
 observe_only() {
-  local found
+  local rendered found
+  rendered=$(kubectl kustomize "$1") || return 2
   found=$(yq e -N '
     select((.apiVersion // "") | test("^cloudflare\.m\.crossplane\.io/"))
     | select((.spec.managementPolicies | to_json(0)) != "[\"Observe\"]")
-    | filename + ": " + .kind + "/" + .metadata.name
-  ' "$@" </dev/null) || return 2
+    | .kind + "/" + .metadata.name
+  ' - <<<"$rendered") || return 2
   if [[ -n $found ]]; then
     printf '%s\n' "$found"
     return 1
   fi
 }
 
-deployed=()
-while IFS= read -r file; do
-  deployed+=("$file")
-done < <(find "$repo_root/deploy" -type f \( -name '*.yaml' -o -name '*.yml' \) | sort)
-
 status=0
-observe_only "${deployed[@]}" || status=$?
+observe_only "$repo_root/deploy" || status=$?
 if [[ $status -ne 0 ]]; then
   printf 'FAIL: a provider-cloudflare resource in deploy/ is not observe-only (status %s)\n' "$status" >&2
   exit 1
@@ -41,11 +39,12 @@ fi
 printf 'PASS: every provider-cloudflare resource in deploy/ only observes\n'
 
 # verdict <expected status> <description> <document>: the check must return
-# exactly the expected status for the document.
+# exactly the expected status for a kustomization holding only the document.
+printf 'resources:\n  - case.yaml\n' >"$scratch/kustomization.yaml"
 verdict() {
   local status=0
   printf '%s\n' "$3" >"$scratch/case.yaml"
-  observe_only "$scratch/case.yaml" >/dev/null 2>&1 || status=$?
+  observe_only "$scratch" >/dev/null 2>&1 || status=$?
   if [[ $status -ne $1 ]]; then
     printf 'FAIL: %s: status %s, want %s\n' "$2" "$status" "$1" >&2
     exit 1
@@ -100,10 +99,18 @@ verdict 1 'a flow-style list with *' "$head
 verdict 1 'a second document that writes' "$head
   managementPolicies:
     - Observe
-$head
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: Zone
+metadata:
+  name: second
+spec:
   managementPolicies:
     - Observe
     - Create"
+verdict 1 'an explicit Delete that a later merge key would hide' "$head
+  managementPolicies: [Delete]
+  <<: &safe {managementPolicies: [Observe]}"
 
 # Positive controls: observe-only resources are admitted.
 verdict 0 'an observe-only resource' "$head
@@ -114,7 +121,7 @@ verdict 0 'an observe-only resource' "$head
 verdict 0 'an observe-only flow-style list' "$head
   managementPolicies: [Observe]"
 
-# A file yq cannot parse is an error, never a verdict.
+# A document that does not render is an error, never a verdict.
 verdict 2 'YAML that does not parse' "$head
   managementPolicies: [Observe"
 printf 'PASS: a resource that can write, or gets the default policies, is refused\n'
