@@ -80,7 +80,8 @@ You need:
 - [OpenTofu](https://opentofu.org/docs/intro/install/) 1.12.6
   (`versions.tf` allows 1.12.x; native recovery proofs use CI's exact runtime);
 - `kubectl`, whose built-in Kustomize renders `deploy/` for the observe-only
-  check, and [yq](https://github.com/mikefarah/yq) v4;
+  check, and [yq](https://github.com/mikefarah/yq) v4.44 or newer (v4.12 cannot
+  parse its `to_json`);
 - [ShellCheck](https://github.com/koalaman/shellcheck#installing), `jq`, and
   [age](https://github.com/FiloSottile/age) (`age` and `age-keygen` on `PATH`;
   CI verifies the pinned 1.3.2 release archive before using it);
