@@ -204,10 +204,11 @@ inputs to the protected Platform rehearsal through standard input. Keep the
 receipt and identity out of logs and remove the temporary files after dispatch.
 
 If the journal bucket is lost, Crossplane creates the bucket and its lock again
-as two resources, so a new bucket can briefly have no lock. A lock also protects
-objects written before it, so only a delete in that gap gets through. The
-journal counts as recovered only once this workflow succeeds, because it reads
-the live lock back.
+as two resources, so a new bucket can briefly have no lock. In that gap an
+object can be deleted or overwritten, and the lock then protects whatever is
+left. The new bucket is protected only once this workflow succeeds, because it
+reads the live bucket, lock and lifecycle back. That brings back no objects:
+record what the lost bucket held as lost before calling the journal recovered.
 
 ## Exercise public witness discovery
 
