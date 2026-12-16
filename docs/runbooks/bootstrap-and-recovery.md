@@ -38,7 +38,7 @@ first real dispatch, obtain explicit approval for the transport: this is a
 public repository, so its short-lived Actions artifact is downloadable by
 other signed-in GitHub users. Only authenticated age ciphertext is uploaded;
 the matching private identity is the maintainer's post-quantum recovery key,
-held independently in their password manager.
+never stored in this repository, its Actions or the cluster.
 The public recipient is reviewed in `.github/dns-recovery-recipient.txt`.
 Never dispatch unless that identity is recoverable and the destination is
 approved. The workflow rejects reruns; a fresh snapshot needs a fresh dispatch.
@@ -718,10 +718,10 @@ The ExternalSecret picks up the new value within its refresh interval.
 
 The maintainer approved retaining essential encrypted recovery data in its
 owning repository on 29 October 2026. Ordinary service keys remain in OpenBao.
-The recovery key is the maintainer's post-quantum (ML-KEM-768 + X25519) OpenBao
-recovery key, held independently in their password manager. Neither the live
-state backend nor its sole recovery key may depend on a functioning cluster or
-its OpenBao instance.
+The recovery key is a post-quantum (ML-KEM-768 + X25519) age key held by the
+maintainer; its private half is never stored in this repository, its Actions or
+the cluster. Neither the live state backend nor its sole recovery key may depend
+on a functioning cluster or its OpenBao instance.
 
 `recovery/dns-snapshot.json.age` retains the approved pre-migration export from
 run 40282002745. `recovery/manifest.json` binds its original capture time and
@@ -730,7 +730,7 @@ digest. It is historical DNS inventory, not a current plan or OpenTofu state.
 It does not establish that this repository has imported or manages live resources.
 
 The retained payload was authenticated with its original identity, re-encrypted
-directly to the existing recovery recipient, then decrypted and compared
+directly to the then-current X25519 recovery recipient, then decrypted and compared
 byte-for-byte. The old snapshot identity cannot decrypt this new copy. New
 exports use the same public recovery recipient, so another wrapped private
 key is unnecessary. Preserve the temporary source copies until the protected
@@ -745,9 +745,19 @@ serial and source bindings are unchanged; only the recipient and the ciphertext
 digests changed. The first-apply approval's `stateManifestSha256` follows the
 re-encrypted initial generation. Workflow artifacts, evidence archives, tags and
 data branches created before that date were encrypted to the previous recipient
-and do not open with the recovery identity. Check the recipient a run recorded
-before decrypting its output, and recover from the re-encrypted files in
-`recovery/`, not from older copies.
+and do not open with the recovery identity. Only state manifests record a
+recipient, so read an encrypted file's age header before decrypting it: a second
+line starting `-> mlkem768x25519` is the recovery key, `-> X25519` the previous
+one. Recover from the re-encrypted files in `recovery/`, not from older copies.
+
+When the recovery key is replaced, move every file under `recovery/` the same
+way, in one reviewed change that also updates the recipient file and manifests.
+The package checks never decrypt, so they keep printing `CHECKED` for files the
+retired key alone can open: authenticate every moved file with the new identity
+from a fresh checkout after merge. Retire the previous identity only after that,
+and only once no package made before the change still awaits retention. The
+checks refuse such a package as `ciphertext-format` once the recipient changes,
+and only the previous identity can re-encrypt it.
 
 Run `bash scripts/check-recovery-package.sh .` before using the package. CI
 checks the exact file inventory, metadata shape, recipient binding, age header
