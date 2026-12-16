@@ -48,8 +48,9 @@ protected `main` on push. The scan requires zero findings and fixes.
   essential bootstrap recovery in `recovery/`, bound by its registered package
   validator and an independently recoverable key. Ordinary service credentials
   stay in OpenBao.
-- Keep the manual workflows on GitHub-hosted runners, independent of
-  Kubernetes, Flux, Crossplane, OpenBao, and cluster-hosted runners.
+- Keep the manual workflows on GitHub-hosted runners, never cluster-hosted
+  ones. The read-only checks and the DNS snapshot depend on nothing in the
+  cluster, so they still work while the platform is down.
 - Never give the zone or an R2 bucket the `Delete` management policy. Deleting
   the resource would then delete the zone or the bucket.
 - Run `scripts/test.sh` before every PR.

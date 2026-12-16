@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# The portal's account-removal journal keeps its protections in deploy/, as the
+# OpenTofu validations required before it was retired: the bucket and its lock
+# are in the EU, the lock has exactly one enabled whole-bucket rule of 30 days,
+# and no lifecycle rule expires its objects or moves them to another storage
+# class. A rule that aborts abandoned uploads is allowed.
+set -euo pipefail
+
+repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+# The journal's name is private, so deploy/ names it by this Flux variable.
+journal="\${CLOUDFLARE_PORTAL_JOURNAL_BUCKET}"
+
+# journal_protected <kustomization dir>: renders the directory the way Flux does
+# and checks the journal's resources, found by the bucket-name variable. Returns
+# 1 if a protection is missing, and 2 if the directory does not render, so an
+# error never counts as a verdict.
+journal_protected() {
+  local rendered resources status=0
+  rendered=$(kubectl kustomize "$1") || return 2
+  resources=$(yq e -o=json -I=0 'select((.apiVersion // "") | test("^cloudflare\.m\.crossplane\.io/"))' - <<<"$rendered") || return 2
+  jq -s -e --arg bucket "$journal" '
+    def of(kind; field): [.[] | select(.kind == kind and .spec.forProvider[field] == $bucket)];
+    (of("R2Bucket"; "name") | length == 1 and all(.[]; .spec.forProvider.jurisdiction == "eu"))
+    and (of("R2BucketLock"; "bucketName") | length == 1 and all(.[];
+      .spec.forProvider.jurisdiction == "eu" and
+      (.spec.forProvider.rules | length == 1 and all(.[];
+        .enabled == true and (.prefix // "") == "" and
+        .condition.type == "Age" and .condition.maxAgeSeconds == 2592000))))
+    and ([of("R2BucketLifecycle"; "bucketName")[] | .spec.forProvider.rules[]? |
+      select(.deleteObjectsTransition != null or ((.storageClassTransitions // []) | length > 0))] | length == 0)
+  ' <<<"$resources" >/dev/null || status=$?
+  case $status in
+  0) return 0 ;;
+  1) return 1 ;;
+  *) return 2 ;;
+  esac
+}
+
+# verdict <expected status> <description> <documents>: the check must return
+# exactly the expected status for a kustomization holding only the documents.
+printf 'resources:\n  - case.yaml\n' >"$scratch/kustomization.yaml"
+verdict() {
+  local status=0
+  printf '%s\n' "$3" >"$scratch/case.yaml"
+  journal_protected "$scratch" >/dev/null 2>&1 || status=$?
+  if [[ $status -ne $1 ]]; then
+    printf 'FAIL: %s: status %s, want %s\n' "$2" "$status" "$1" >&2
+    exit 1
+  fi
+}
+
+# resource <kind> <forProvider lines, indented four spaces>
+resource() {
+  printf -- '---\napiVersion: cloudflare.m.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: portal-journal\nspec:\n  managementPolicies:\n    - Observe\n  forProvider:\n%s\n' "$1" "$2"
+}
+# bucket <jurisdiction>
+bucket() {
+  resource R2Bucket "$(printf '    name: %s\n    jurisdiction: %s' "$journal" "$1")"
+}
+# lock <jurisdiction> <enabled> <maxAgeSeconds> [prefix]
+lock() {
+  local prefix=''
+  [[ -z ${4:-} ]] || prefix=$(printf '\n        prefix: %s' "$4")
+  resource R2BucketLock "$(printf '    bucketName: %s\n    jurisdiction: %s\n    rules:\n      - id: account-removal-retention\n        enabled: %s%s\n        condition:\n          type: Age\n          maxAgeSeconds: %s' \
+    "$journal" "$1" "$2" "$prefix" "$3")"
+}
+# lifecycle <rule lines, indented eight spaces>
+lifecycle() {
+  resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      - id: rule\n        enabled: true\n%s' "$journal" "$1")"
+}
+good="$(bucket eu)
+$(lock eu true 2592000)"
+
+# Positive control: the protected journal, with an abandoned-upload rule.
+verdict 0 'the protected journal' "$good
+$(lifecycle '        abortMultipartUploadsTransition:
+          condition:
+            type: Age
+            maxAge: 604800')"
+
+# Negative controls: each of these is refused.
+verdict 1 'a shorter lock' "$(bucket eu)
+$(lock eu true 86400)"
+verdict 1 'a longer lock' "$(bucket eu)
+$(lock eu true 5184000)"
+verdict 1 'a disabled lock rule' "$(bucket eu)
+$(lock eu false 2592000)"
+verdict 1 'a lock on a prefix only' "$(bucket eu)
+$(lock eu true 2592000 journal/)"
+verdict 1 'a lock outside the EU' "$(bucket eu)
+$(lock default true 2592000)"
+verdict 1 'a bucket outside the EU' "$(bucket default)
+$(lock eu true 2592000)"
+verdict 1 'no lock' "$(bucket eu)"
+verdict 1 'no bucket' "$(lock eu true 2592000)"
+verdict 1 'object expiration' "$good
+$(lifecycle '        deleteObjectsTransition:
+          condition:
+            type: Age
+            maxAge: 2592000')"
+verdict 1 'a storage class transition' "$good
+$(lifecycle '        storageClassTransitions:
+          - storageClass: InfrequentAccess
+            condition:
+              type: Age
+              maxAge: 2592000')"
+verdict 2 'a document that does not render' 'not: [valid'
+
+status=0
+journal_protected "$repo_root/deploy" || status=$?
+if [[ $status -ne 0 ]]; then
+  printf 'FAIL: the journal in deploy/ is missing a protection (status %s)\n' "$status" >&2
+  exit 1
+fi
+printf 'PASS: the journal in deploy/ keeps its EU bucket, 30-day lock and no expiration\n'

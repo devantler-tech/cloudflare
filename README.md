@@ -42,9 +42,11 @@ from `main` after a confirmed dispatch:
 The portal's account-removal journal is a dedicated EU bucket with a 30-day
 retention lock. The journal preserves portal account-removal evidence during
 the supported backup window. Recovery controls determine when account records
-can be cleaned up. The journal accepts rules for abandoned uploads and rejects
-automatic object expiration. Its name is private. It lives only in
-`CLOUDFLARE_PORTAL_JOURNAL_BUCKET`, which `deploy/` uses as a Flux variable.
+can be cleaned up. `scripts/tests/test-deploy-journal-retention.sh` keeps its
+protections in `deploy/`: the EU bucket, the 30-day lock and no automatic object
+expiration. Rules for abandoned uploads are allowed. Its name is private. It
+lives only in `CLOUDFLARE_PORTAL_JOURNAL_BUCKET`, which `deploy/` uses as a Flux
+variable.
 
 ## Check the configuration locally
 

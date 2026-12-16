@@ -170,7 +170,10 @@ restore the server instead of moving the MX.
   domain its own DKIM record first.
 
 The MX and SPF records are `DNSRecord`s in `deploy/dns-record-apex.yaml`, and
-the DMARC record is in the `DNSEndpoint` in `deploy/dns-endpoint.yaml`. After a
+the DMARC record is in the `DNSEndpoint` in `deploy/dns-endpoint.yaml`.
+external-dns applies a DMARC change. The `DNSRecord`s only observe until a later
+change grants `Update`, so until then an MX or SPF change is made in the
+dashboard and `deploy/dns-record-apex.yaml` is changed to match. After a
 change to these records, check them on 1.1.1.1 and 8.8.8.8, and after the old
 TTL send one message from the company mailbox to an outside mailbox. Its headers
 must say `spf=pass`, `dkim=pass` and `dmarc=pass`.
@@ -219,7 +222,9 @@ The trial's building blocks stay:
 - `scripts/check-witness-discovery-public.sh` checks the two fixed discovery
   paths from a runner without write credentials.
 - `scripts/read-witness-managed-origin.sh` reads the bucket's development URL
-  and its visibility back from Cloudflare.
+  and its visibility back from Cloudflare. It runs only from
+  `witness-discovery-trial.yaml`, which the redesign brings back, so nothing can
+  run it until then.
 - `scripts/check-native-workspace-list.go` checks that a bucket listing is
   complete and holds exactly the expected objects.
 
