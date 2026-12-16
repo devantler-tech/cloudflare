@@ -1,11 +1,10 @@
 ---
 # The devantler.tech zone, found by its name, so no zone or account ID is
-# written down. It is a full zone, as main.tf declares it.
+# written down. It is a full zone.
 #
-# Until OpenTofu is deleted (ADR 0003, decision 5), Crossplane only observes it
-# (managementPolicies): it changes nothing, and the provider's token can only
-# read it. The zone never gets the Delete management policy, which replaces
-# OpenTofu's prevent_destroy: with it, deleting this resource would delete the
+# Crossplane only observes it (managementPolicies) until a later change grants
+# Update (ADR 0003, decision 6): it changes nothing. The zone never gets the
+# Delete management policy: with it, deleting this resource would delete the
 # zone and every record in it.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: Zone

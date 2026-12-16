@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Until the change that deletes OpenTofu (ADR 0003, decision 5), Crossplane only
-# observes what OpenTofu still writes (decision 6): every provider-cloudflare
-# resource this tenant deploys sets managementPolicies to exactly [Observe]. A
-# resource without managementPolicies gets the default `*`, which includes
-# Delete, so it is refused too.
+# Crossplane only observes the account until a later change grants Update
+# (ADR 0003, decision 6): every provider-cloudflare resource this tenant deploys
+# sets managementPolicies to exactly [Observe]. A resource without
+# managementPolicies gets the default `*`, which includes Delete, so it is
+# refused too.
 set -euo pipefail
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)

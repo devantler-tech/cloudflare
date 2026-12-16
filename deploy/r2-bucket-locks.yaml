@@ -1,9 +1,10 @@
 ---
-# The portal account-removal journal's 30-day retention lock, as main.tf
-# declares it (cloudflare_r2_bucket_lock.retention): no object can be deleted
-# or overwritten until it is 30 days old. It is the only bucket with a lock.
+# The portal account-removal journal's 30-day retention lock: no object can be
+# deleted or overwritten until it is 30 days old. It is the only bucket with a
+# lock.
 #
-# Until OpenTofu is deleted (ADR 0003, decision 5), Crossplane only observes it.
+# Crossplane only observes it until a later change grants Update (ADR 0003,
+# decision 6).
 # The lock never gets the Delete management policy: with it, deleting this
 # resource would remove every lock rule from the bucket.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1

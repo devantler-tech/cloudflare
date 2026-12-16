@@ -1,11 +1,11 @@
 ---
-# The account's R2 buckets, each found by its name, as main.tf declares them
-# (cloudflare_r2_bucket.buckets) with the private configuration's settings.
+# The account's R2 buckets, each found by its name, with its jurisdiction and
+# storage class.
 #
-# Until OpenTofu is deleted (ADR 0003, decision 5), Crossplane only observes
-# them (managementPolicies): it changes nothing, and the provider's token can
-# only read them. A bucket never gets the Delete management policy, which
-# replaces OpenTofu's prevent_destroy.
+# Crossplane only observes them (managementPolicies) until a later change
+# grants Update (ADR 0003, decision 6): it changes nothing. A bucket never gets
+# the Delete management policy, so deleting one of these resources never
+# deletes its bucket.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: R2Bucket
 metadata:
