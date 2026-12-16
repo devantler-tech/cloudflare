@@ -2,8 +2,9 @@
 # The portal's account-removal journal keeps its protections in deploy/, as the
 # OpenTofu validations required before it was retired: the bucket and its lock
 # are in the EU, the lock has exactly one enabled whole-bucket rule of 30 days,
-# and no lifecycle rule expires its objects or moves them to another storage
-# class. A rule that aborts abandoned uploads is allowed.
+# no lifecycle rule expires its objects or moves them to another storage class,
+# and its development URL is never on. A rule that aborts abandoned uploads is
+# allowed.
 set -euo pipefail
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -26,16 +27,18 @@ journal_protected() {
     (of("R2Bucket"; "name") | length == 1 and all(.[]; .spec.forProvider.jurisdiction == "eu"))
     and (of("R2BucketLock"; "bucketName") | length == 1 and all(.[];
       .spec.forProvider.jurisdiction == "eu" and
-      (.spec.forProvider.rules | length == 1 and all(.[];
+      (.spec.forProvider.rules | type == "array" and length == 1 and all(.[];
         .enabled == true and (.prefix // "") == "" and
         .condition.type == "Age" and .condition.maxAgeSeconds == 2592000))))
+    and all(of("R2BucketLifecycle"; "bucketName")[]; (.spec.forProvider.rules // []) | type == "array")
     and ([of("R2BucketLifecycle"; "bucketName")[] | .spec.forProvider.rules[]? |
       select(.deleteObjectsTransition != null or ((.storageClassTransitions // []) | length > 0))] | length == 0)
+    and all(of("R2ManagedDomain"; "bucketName")[]; .spec.forProvider.enabled == false)
   ' <<<"$resources" >/dev/null || status=$?
   case $status in
-  0) return 0 ;;
-  1) return 1 ;;
-  *) return 2 ;;
+    0) return 0 ;;
+    1) return 1 ;;
+    *) return 2 ;;
   esac
 }
 
@@ -71,15 +74,26 @@ lock() {
 lifecycle() {
   resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      - id: rule\n        enabled: true\n%s' "$journal" "$1")"
 }
+# domain <enabled>
+domain() {
+  resource R2ManagedDomain "$(printf '    bucketName: %s\n    jurisdiction: eu\n    enabled: %s' "$journal" "$1")"
+}
+# renamed <document>: the same document under another metadata name.
+renamed() {
+  local from=$'metadata:\n  name: portal-journal\n' to=$'metadata:\n  name: portal-journal-2\n'
+  printf '%s\n' "${1/"$from"/"$to"}"
+}
 good="$(bucket eu)
 $(lock eu true 2592000)"
 
-# Positive control: the protected journal, with an abandoned-upload rule.
+# Positive control: the protected journal, with an abandoned-upload rule and its
+# development URL off.
 verdict 0 'the protected journal' "$good
 $(lifecycle '        abortMultipartUploadsTransition:
           condition:
             type: Age
-            maxAge: 604800')"
+            maxAge: 604800')
+$(domain false)"
 
 # Negative controls: each of these is refused.
 verdict 1 'a shorter lock' "$(bucket eu)
@@ -94,8 +108,25 @@ verdict 1 'a lock outside the EU' "$(bucket eu)
 $(lock default true 2592000)"
 verdict 1 'a bucket outside the EU' "$(bucket default)
 $(lock eu true 2592000)"
+verdict 1 'an enabled flag written as a string' "$(bucket eu)
+$(lock eu true 2592000 | sed 's/enabled: true$/enabled: "true"/')"
+verdict 1 'a date condition' "$(bucket eu)
+$(lock eu true 2592000 | sed 's/type: Age$/type: Date/')"
+verdict 1 'a second lock rule' "$(bucket eu)
+$(lock eu true 2592000)
+      - id: second
+        enabled: true
+        condition:
+          type: Age
+          maxAgeSeconds: 2592000"
+verdict 1 'a second lock' "$good
+$(renamed "$(lock eu true 2592000)")"
+verdict 1 'a second bucket' "$good
+$(renamed "$(bucket eu)")"
 verdict 1 'no lock' "$(bucket eu)"
 verdict 1 'no bucket' "$(lock eu true 2592000)"
+verdict 1 'the development URL on' "$good
+$(domain true)"
 verdict 1 'object expiration' "$good
 $(lifecycle '        deleteObjectsTransition:
           condition:
@@ -107,6 +138,10 @@ $(lifecycle '        storageClassTransitions:
             condition:
               type: Age
               maxAge: 2592000')"
+verdict 1 'lock rules written as a map' "$(bucket eu)
+$(resource R2BucketLock "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      retention:\n        enabled: true\n        condition:\n          type: Age\n          maxAgeSeconds: 2592000' "$journal")")"
+verdict 1 'lifecycle rules written as a map' "$good
+$(resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      expire:\n        enabled: true\n        deleteObjectsTransition:\n          condition:\n            type: Age\n            maxAge: 86400' "$journal")")"
 verdict 2 'a document that does not render' 'not: [valid'
 
 status=0
@@ -115,4 +150,4 @@ if [[ $status -ne 0 ]]; then
   printf 'FAIL: the journal in deploy/ is missing a protection (status %s)\n' "$status" >&2
   exit 1
 fi
-printf 'PASS: the journal in deploy/ keeps its EU bucket, 30-day lock and no expiration\n'
+printf 'PASS: the journal in deploy/ keeps its EU bucket, 30-day lock, no expiration and no public URL\n'
