@@ -33,8 +33,8 @@ for tool in jq curl age tar shasum timeout findmnt; do command -v "$tool" >/dev/
 [[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || stop scratch
 # No caller-selected TLS roots, proxy, curl configuration or AWS credentials.
 unset CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR
-# shellcheck source=scripts/r2-backend-common.shlib
-source "$root/scripts/r2-backend-common.shlib"
+# shellcheck source=scripts/r2-session-common.shlib
+source "$root/scripts/r2-session-common.shlib"
 recipient=$(state_recipient "$root")
 scratch=$(mktemp -d /dev/shm/alert-journal-proof.XXXXXXXX)
 mkdir "$scratch/home"

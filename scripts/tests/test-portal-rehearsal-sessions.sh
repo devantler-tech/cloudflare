@@ -258,8 +258,8 @@ RUNNER_TEMP="$base/missing-digest" GITHUB_OUTPUT="$base/missing-digest-output" I
 # The bucket protection readback the rehearsal uses, with every bucket profile
 # it still checks. Synthetic provider responses only.
 (
-  # shellcheck source=scripts/portal-journal-apply-common.shlib
-  source scripts/portal-journal-apply-common.shlib
+  # shellcheck source=scripts/portal-journal-common.shlib
+  source scripts/portal-journal-common.shlib
   scratch="$base/protection"
   mkdir "$scratch"
   cat >"$scratch/bucket.json" <<'JSON'

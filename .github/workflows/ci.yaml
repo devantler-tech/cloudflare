@@ -38,12 +38,6 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Install OpenTofu
-        uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
-        with:
-          tofu_version: 1.12.6
-          tofu_wrapper: false # The YAML parser test passes an expression through console stdin.
-
       - name: Install the pinned encryption tool for native snapshot tests
         run: |
           curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/age.tar.gz" https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
@@ -51,6 +45,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
 
+      # The runner image provides kubectl and yq (mikefarah), which the
+      # observe-only test and the workflow and policy tests use.
       - name: Validate repository
         run: scripts/test.sh
 

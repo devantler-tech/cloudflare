@@ -4,8 +4,8 @@ set +x
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/r2-backend-common.shlib
-source "$root/scripts/r2-backend-common.shlib"
+# shellcheck source=scripts/r2-session-common.shlib
+source "$root/scripts/r2-session-common.shlib"
 
 stop() {
   printf 'WITNESS_DISCOVERY_OBJECTS=UNVERIFIED stage=%s\n' "$1" >&2

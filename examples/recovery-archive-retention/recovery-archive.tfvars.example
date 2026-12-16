@@ -1,9 +1,0 @@
-# Review only. Integrate the approved entry into the complete owner bucket map.
-r2_buckets = {
-  example-recovery-archive = {
-    jurisdiction                = "eu"
-    storage_class               = "Standard"
-    retention_lock_days         = 90
-    recovery_generation_archive = true
-  }
-}
