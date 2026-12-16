@@ -3,8 +3,8 @@
 # OpenTofu validations required before it was retired: the bucket and its lock
 # are in the EU, the lock has exactly one enabled whole-bucket rule of 30 days,
 # no lifecycle rule expires its objects or moves them to another storage class,
-# and its development URL is never on. A rule that aborts abandoned uploads is
-# allowed.
+# neither may be deleted, and only the witness bucket may have a development
+# URL. A rule that aborts abandoned uploads is allowed.
 set -euo pipefail
 
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -13,6 +13,8 @@ trap 'rm -rf "$scratch"' EXIT
 
 # The journal's name is private, so deploy/ names it by this Flux variable.
 journal="\${CLOUDFLARE_PORTAL_JOURNAL_BUCKET}"
+# The only bucket OpenTofu gave a development URL.
+witness=world-at-ruin-witness-discovery
 
 # journal_protected <kustomization dir>: renders the directory the way Flux does
 # and checks the journal's resources, found by the bucket-name variable. Returns
@@ -22,18 +24,26 @@ journal_protected() {
   local rendered resources status=0
   rendered=$(kubectl kustomize "$1") || return 2
   resources=$(yq e -o=json -I=0 'select((.apiVersion // "") | test("^cloudflare\.m\.crossplane\.io/"))' - <<<"$rendered") || return 2
-  jq -s -e --arg bucket "$journal" '
+  jq -s -e --arg bucket "$journal" --arg witness "$witness" '
     def of(kind; field): [.[] | select(.kind == kind and .spec.forProvider[field] == $bucket)];
-    (of("R2Bucket"; "name") | length == 1 and all(.[]; .spec.forProvider.jurisdiction == "eu"))
+    def deletes: (.spec.managementPolicies // ["*"]) | any(.[]; . == "*" or . == "Delete");
+    # A bucket named by a variable is the journal, named exactly as above, so no
+    # other spelling can reach it past the checks below.
+    ([.[] | .spec.forProvider | (.name?, .bucketName?) | strings |
+      select(contains("$") and . != $bucket)] | length == 0)
+    and (of("R2Bucket"; "name") | length == 1 and all(.[];
+      .spec.forProvider.jurisdiction == "eu" and (deletes | not)))
     and (of("R2BucketLock"; "bucketName") | length == 1 and all(.[];
-      .spec.forProvider.jurisdiction == "eu" and
+      .spec.forProvider.jurisdiction == "eu" and (deletes | not) and
       (.spec.forProvider.rules | type == "array" and length == 1 and all(.[];
         .enabled == true and (.prefix // "") == "" and
         .condition.type == "Age" and .condition.maxAgeSeconds == 2592000))))
     and all(of("R2BucketLifecycle"; "bucketName")[]; (.spec.forProvider.rules // []) | type == "array")
     and ([of("R2BucketLifecycle"; "bucketName")[] | .spec.forProvider.rules[]? |
       select(.deleteObjectsTransition != null or ((.storageClassTransitions // []) | length > 0))] | length == 0)
-    and all(of("R2ManagedDomain"; "bucketName")[]; .spec.forProvider.enabled == false)
+    # As under OpenTofu, only the witness bucket may have a development URL.
+    and all(.[] | select(.kind == "R2ManagedDomain");
+      .spec.forProvider.enabled == false or .spec.forProvider.bucketName == $witness)
   ' <<<"$resources" >/dev/null || status=$?
   case $status in
     0) return 0 ;;
@@ -57,7 +67,7 @@ verdict() {
 
 # resource <kind> <forProvider lines, indented four spaces>
 resource() {
-  printf -- '---\napiVersion: cloudflare.m.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: portal-journal\nspec:\n  managementPolicies:\n    - Observe\n  forProvider:\n%s\n' "$1" "$2"
+  printf -- '---\napiVersion: cloudflare.m.crossplane.io/v1alpha1\nkind: %s\nmetadata:\n  name: portal-journal\nspec:\n  managementPolicies:\n%s\n  forProvider:\n%s\n' "$1" "${policies:-    - Observe}" "$2"
 }
 # bucket <jurisdiction>
 bucket() {
@@ -70,14 +80,18 @@ lock() {
   resource R2BucketLock "$(printf '    bucketName: %s\n    jurisdiction: %s\n    rules:\n      - id: account-removal-retention\n        enabled: %s%s\n        condition:\n          type: Age\n          maxAgeSeconds: %s' \
     "$journal" "$1" "$2" "$prefix" "$3")"
 }
-# lifecycle <rule lines, indented eight spaces>
+# lifecycle <rule lines, indented eight spaces> [bucket name]
 lifecycle() {
-  resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      - id: rule\n        enabled: true\n%s' "$journal" "$1")"
+  resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      - id: rule\n        enabled: true\n%s' "${2:-$journal}" "$1")"
 }
-# domain <enabled>
+# domain <enabled> [bucket name]
 domain() {
-  resource R2ManagedDomain "$(printf '    bucketName: %s\n    jurisdiction: eu\n    enabled: %s' "$journal" "$1")"
+  resource R2ManagedDomain "$(printf '    bucketName: %s\n    jurisdiction: eu\n    enabled: %s' "${2:-$journal}" "$1")"
 }
+expire='        deleteObjectsTransition:
+          condition:
+            type: Age
+            maxAge: 86400'
 # renamed <document>: the same document under another metadata name.
 renamed() {
   local from=$'metadata:\n  name: portal-journal\n' to=$'metadata:\n  name: portal-journal-2\n'
@@ -142,6 +156,22 @@ verdict 1 'lock rules written as a map' "$(bucket eu)
 $(resource R2BucketLock "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      retention:\n        enabled: true\n        condition:\n          type: Age\n          maxAgeSeconds: 2592000' "$journal")")"
 verdict 1 'lifecycle rules written as a map' "$good
 $(resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules:\n      expire:\n        enabled: true\n        deleteObjectsTransition:\n          condition:\n            type: Age\n            maxAge: 86400' "$journal")")"
+verdict 0 'the development URL on the witness bucket' "$good
+$(domain true "$witness")"
+verdict 1 'the development URL on another bucket' "$good
+$(domain true other-bucket)"
+verdict 1 'the development URL on the journal named another way' "$good
+$(domain true "\${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:=}")"
+verdict 1 'object expiration on the journal named another way' "$good
+$(lifecycle "$expire" "\${OTHER_BUCKET}")"
+verdict 1 'a bucket that may be deleted' "$(policies=$'    - Observe\n    - Delete' bucket eu)
+$(lock eu true 2592000)"
+verdict 1 'a lock with every policy' "$(bucket eu)
+$(policies='    - "*"' lock eu true 2592000)"
+verdict 1 'lifecycle rules that are not a list' "$good
+$(resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules: nope' "$journal")")"
+verdict 1 'a bucket with no management policies' "$(printf -- '---\napiVersion: cloudflare.m.crossplane.io/v1alpha1\nkind: R2Bucket\nmetadata:\n  name: portal-journal\nspec:\n  forProvider:\n    name: %s\n    jurisdiction: eu\n' "$journal")
+$(lock eu true 2592000)"
 verdict 2 'a document that does not render' 'not: [valid'
 
 status=0
@@ -150,4 +180,4 @@ if [[ $status -ne 0 ]]; then
   printf 'FAIL: the journal in deploy/ is missing a protection (status %s)\n' "$status" >&2
   exit 1
 fi
-printf 'PASS: the journal in deploy/ keeps its EU bucket, 30-day lock, no expiration and no public URL\n'
+printf 'PASS: the journal in deploy/ keeps its protections\n'
