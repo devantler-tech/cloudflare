@@ -83,7 +83,7 @@ You need:
   check, and [yq](https://github.com/mikefarah/yq) v4.44 or newer (v4.12 cannot
   parse its `to_json`);
 - [ShellCheck](https://github.com/koalaman/shellcheck#installing), `jq`, and
-  [age](https://github.com/FiloSottile/age) (`age` and `age-keygen` on `PATH`;
+  [age](https://github.com/FiloSottile/age) 1.3 or later (`age` and `age-keygen` on `PATH`;
   CI verifies the pinned 1.3.2 release archive before using it);
 - Bash 5 or newer as `bash` on `PATH`, GNU coreutils `timeout`, Go, curl
   with AWS V4 signing support, `zip`, and `unzip`; and
@@ -161,8 +161,9 @@ setup or of a first contribution. They are described in
 [`docs/runbooks/bootstrap-and-recovery.md`](docs/runbooks/bootstrap-and-recovery.md).
 
 The retained pre-migration DNS snapshot lives as authenticated ciphertext in
-[`recovery/`](recovery/). Its recovery key is held independently in iCloud
-Keychain. This historical snapshot is neither current desired configuration nor
+[`recovery/`](recovery/). Its recovery key is the maintainer's post-quantum
+recovery key, never stored in this repository, its Actions or the cluster. This
+historical snapshot is neither current desired configuration nor
 OpenTofu state; the runbook describes its limits and recovery checks.
 
 The paired package in [`recovery/state/`](recovery/state/) retains captured

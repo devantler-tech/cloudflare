@@ -98,9 +98,16 @@
     {
       "name": "age public recipient",
       "pattern": "/\\bage1[023456789acdefghjklmnpqrstuvwxyz]{58}\\b/g"
+    },
+    {
+      "name": "age post-quantum public recipient",
+      "pattern": "/\\bage1pq1[023456789acdefghjklmnpqrstuvwxyz]{1952}\\b/g"
     }
   ],
-  "ignoreRegExpList": ["age public recipient"],
+  "ignoreRegExpList": [
+    "age public recipient",
+    "age post-quantum public recipient"
+  ],
   "overrides": [
     {
       "filename": ".cspell.json",
