@@ -23,27 +23,32 @@ witness=world-at-ruin-witness-discovery
 journal_protected() {
   local rendered resources status=0
   rendered=$(kubectl kustomize "$1") || return 2
-  resources=$(yq e -o=json -I=0 'select((.apiVersion // "") | test("^cloudflare\.m\.crossplane\.io/"))' - <<<"$rendered") || return 2
+  resources=$(yq e -o=json -I=0 '.' - <<<"$rendered") || return 2
   jq -s -e --arg bucket "$journal" --arg witness "$witness" '
     def of(kind; field): [.[] | select(.kind == kind and .spec.forProvider[field] == $bucket)];
     def deletes: (.spec.managementPolicies // ["*"]) | any(.[]; . == "*" or . == "Delete");
-    # A bucket named by a variable is the journal, named exactly as above, so no
-    # other spelling can reach it past the checks below.
-    ([.[] | .spec.forProvider | (.name?, .bucketName?) | strings |
-      select(contains("$") and . != $bucket)] | length == 0)
-    and (of("R2Bucket"; "name") | length == 1 and all(.[];
-      .spec.forProvider.jurisdiction == "eu" and (deletes | not)))
-    and (of("R2BucketLock"; "bucketName") | length == 1 and all(.[];
-      .spec.forProvider.jurisdiction == "eu" and (deletes | not) and
-      (.spec.forProvider.rules | type == "array" and length == 1 and all(.[];
-        .enabled == true and (.prefix // "") == "" and
-        .condition.type == "Age" and .condition.maxAgeSeconds == 2592000))))
-    and all(of("R2BucketLifecycle"; "bucketName")[]; (.spec.forProvider.rules // []) | type == "array")
-    and ([of("R2BucketLifecycle"; "bucketName")[] | .spec.forProvider.rules[]? |
-      select(.deleteObjectsTransition != null or ((.storageClassTransitions // []) | length > 0))] | length == 0)
-    # As under OpenTofu, only the witness bucket may have a development URL.
-    and all(.[] | select(.kind == "R2ManagedDomain");
-      .spec.forProvider.enabled == false or .spec.forProvider.bucketName == $witness)
+    # Flux substitutes variables after this render, so the only one allowed is the
+    # journal, spelled exactly, as a bucket name. Anywhere else a variable could
+    # change a kind, a policy or a name the checks below compare.
+    ([.[] as $d | $d | paths(type == "string") as $p | ($d | getpath($p)) as $v |
+      select(($v | contains("$")) and ($v != $bucket or
+        ($p != ["spec", "forProvider", "name"] and $p != ["spec", "forProvider", "bucketName"])))]
+      | length == 0)
+    and ([.[] | paths | .[] | strings | select(contains("$"))] | length == 0)
+    and ([.[] | select((.apiVersion // "") | test("^cloudflare\\.m\\.crossplane\\.io/"))] |
+      (of("R2Bucket"; "name") | length == 1 and all(.[];
+        .spec.forProvider.jurisdiction == "eu" and (deletes | not)))
+      and (of("R2BucketLock"; "bucketName") | length == 1 and all(.[];
+        .spec.forProvider.jurisdiction == "eu" and (deletes | not) and
+        (.spec.forProvider.rules | type == "array" and length == 1 and all(.[];
+          .enabled == true and (.prefix // "") == "" and
+          .condition.type == "Age" and .condition.maxAgeSeconds == 2592000))))
+      and all(of("R2BucketLifecycle"; "bucketName")[]; (.spec.forProvider.rules // []) | type == "array")
+      and ([of("R2BucketLifecycle"; "bucketName")[] | .spec.forProvider.rules[]? |
+        select(.deleteObjectsTransition != null or ((.storageClassTransitions // []) | length > 0))] | length == 0)
+      # As under OpenTofu, only the witness bucket may have a development URL.
+      and all(.[] | select(.kind == "R2ManagedDomain");
+        .spec.forProvider.enabled == false or .spec.forProvider.bucketName == $witness))
   ' <<<"$resources" >/dev/null || status=$?
   case $status in
     0) return 0 ;;
@@ -160,7 +165,7 @@ verdict 0 'the development URL on the witness bucket' "$good
 $(domain true "$witness")"
 verdict 1 'the development URL on another bucket' "$good
 $(domain true other-bucket)"
-verdict 1 'the development URL on the journal named another way' "$good
+verdict 1 'the development URL on the journal, named another way' "$good
 $(domain true "\${CLOUDFLARE_PORTAL_JOURNAL_BUCKET:=}")"
 verdict 1 'object expiration on the journal named another way' "$good
 $(lifecycle "$expire" "\${OTHER_BUCKET}")"
@@ -172,12 +177,22 @@ verdict 1 'lifecycle rules that are not a list' "$good
 $(resource R2BucketLifecycle "$(printf '    bucketName: %s\n    jurisdiction: eu\n    rules: nope' "$journal")")"
 verdict 1 'a bucket with no management policies' "$(printf -- '---\napiVersion: cloudflare.m.crossplane.io/v1alpha1\nkind: R2Bucket\nmetadata:\n  name: portal-journal\nspec:\n  forProvider:\n    name: %s\n    jurisdiction: eu\n' "$journal")
 $(lock eu true 2592000)"
+verdict 1 'a variable in the management policies' "$(policies="    - \${MANAGEMENT_POLICY:=Delete}" bucket eu)
+$(lock eu true 2592000)"
+verdict 1 'a variable in a kind' "$good
+$(domain true | sed "s/^kind: R2ManagedDomain\$/kind: \${DOMAIN_KIND:=R2ManagedDomain}/")"
+verdict 1 'a variable in an apiVersion' "$good
+$(lifecycle "$expire" | sed "s|^apiVersion: cloudflare.m.crossplane.io/|apiVersion: \${GROUP:=cloudflare.m.crossplane.io}/|")"
+verdict 1 'a variable in a key' "$good
+$(lifecycle "$expire" "$witness" | sed "s/^    bucketName: /    \${FIELD:=bucketName}: /")"
+verdict 1 'the journal variable in another field' "$good
+$(lifecycle "$expire" "$witness" | sed "s/^    jurisdiction: eu$/    jurisdiction: $journal/")"
 verdict 2 'a document that does not render' 'not: [valid'
 
 status=0
 journal_protected "$repo_root/deploy" || status=$?
 if [[ $status -ne 0 ]]; then
-  printf 'FAIL: the journal in deploy/ is missing a protection (status %s)\n' "$status" >&2
+  printf 'FAIL: deploy/ fails a journal check (status %s)\n' "$status" >&2
   exit 1
 fi
 printf 'PASS: the journal in deploy/ keeps its protections\n'
