@@ -23,8 +23,8 @@ policies_allowed() {
   rendered=$(kubectl kustomize "$1") || return 2
   found=$(yq e -N '
     select((.apiVersion // "") | test("^cloudflare\.m\.crossplane\.io/"))
-    | select(((.spec.managementPolicies // []) | sort | to_json(0)) as $p
-      | ($p != "[\"Observe\"]" and $p != "[\"Create\",\"Observe\",\"Update\"]"))
+    | select((.spec.managementPolicies // []) | sort | to_json(0)
+      | (. != "[\"Observe\"]" and . != "[\"Create\",\"Observe\",\"Update\"]"))
     | .kind + "/" + .metadata.name
   ' - <<<"$rendered") || return 2
   if [[ -n $found ]]; then
