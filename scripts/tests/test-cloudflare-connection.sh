@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 work_dir=$(mktemp -d)
 trap 'rm -rf "$work_dir"' EXIT
-mkdir -p "$work_dir/bin" "$work_dir/parse"
+mkdir -p "$work_dir/bin"
 probe="$repo_root/scripts/check-cloudflare-connection.sh"
 fixture_token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 
@@ -117,12 +117,9 @@ run_probe wrong-zone 2 1
 run_probe invalid-account 2 1
 run_probe inactive 2 2
 
-# Reuse the project's required OpenTofu runtime as a real YAML parser; this
-# empty, disposable module has no provider, backend or production credential.
+# Parse the workflow with yq, as test-deploy-observe-only.sh does.
 workflow="$repo_root/.github/workflows/cloudflare-connection.yaml"
-expression=$(jq -nr --arg path "$workflow" '"jsonencode(yamldecode(file(" + ($path|tojson) + ")))"')
-printf '%s\n' "$expression" | tofu -chdir="$work_dir/parse" console -no-color >"$work_dir/workflow-string.json"
-jq -r . "$work_dir/workflow-string.json" >"$work_dir/workflow.json"
+yq -o=json '.' "$workflow" >"$work_dir/workflow.json"
 
 check_workflow() {
   jq -e '

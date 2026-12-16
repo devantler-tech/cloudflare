@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-mkdir "$scratch/bin" "$scratch/parse"
+mkdir "$scratch/bin"
 age-keygen -pq -o "$scratch/key" 2>/dev/null
 age-keygen -y "$scratch/key" >"$scratch/recipient"
 token=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
@@ -146,10 +146,9 @@ for scenario in zero-records short-page; do run_case "$scenario" 2 2; done
 for scenario in wrong-page drift-total duplicate foreign-name invalid-record-id provider-error; do run_case "$scenario" 2 3; done
 printf '%s\n' 'PASS: complete private DNS snapshots and rejected unsafe reads'
 
+# Parse the workflow with yq, as test-deploy-observe-only.sh does.
 workflow="$repo_root/.github/workflows/dns-snapshot.yaml"
-expression=$(jq -nr --arg path "$workflow" '"jsonencode(yamldecode(file(" + ($path|tojson) + ")))"')
-printf '%s\n' "$expression" | tofu -chdir="$scratch/parse" console -no-color >"$scratch/workflow-string.json"
-jq -r . "$scratch/workflow-string.json" >"$scratch/workflow.json"
+yq -o=json '.' "$workflow" >"$scratch/workflow.json"
 check_workflow() {
   jq -e '
     .permissions == {contents:"read"} and (.on|keys) == ["workflow_dispatch"]
