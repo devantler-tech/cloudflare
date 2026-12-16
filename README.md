@@ -161,8 +161,9 @@ setup or of a first contribution. They are described in
 [`docs/runbooks/bootstrap-and-recovery.md`](docs/runbooks/bootstrap-and-recovery.md).
 
 The retained pre-migration DNS snapshot lives as authenticated ciphertext in
-[`recovery/`](recovery/). Its recovery key is held independently in iCloud
-Keychain. This historical snapshot is neither current desired configuration nor
+[`recovery/`](recovery/). Its recovery key is the maintainer's post-quantum
+recovery key, held independently in their password manager. This historical
+snapshot is neither current desired configuration nor
 OpenTofu state; the runbook describes its limits and recovery checks.
 
 The paired package in [`recovery/state/`](recovery/state/) retains captured

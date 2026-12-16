@@ -36,7 +36,8 @@ dispatch by the maintainer on `main` with `EXPORT_ENCRYPTED_DNS`. Before its
 first real dispatch, obtain explicit approval for the transport: this is a
 public repository, so its short-lived Actions artifact is downloadable by
 other signed-in GitHub users. Only authenticated age ciphertext is uploaded;
-the matching infrastructure private identity stays in independent Keychain custody.
+the matching private identity is the maintainer's post-quantum recovery key,
+held independently in their password manager.
 The public recipient is reviewed in `.github/dns-recovery-recipient.txt`.
 Never dispatch unless that identity is recoverable and the destination is
 approved. The workflow rejects reruns; a fresh snapshot needs a fresh dispatch.
@@ -327,7 +328,7 @@ The proof object is retained. Never delete or overwrite it to repeat a failed
 trial: inspect the encrypted evidence and establish its actual outcome first.
 Only authenticated ciphertext and source/run binding metadata leave private
 runner scratch. Download the one-day `encrypted-alert-journal-native-proof`
-artifact and decrypt it with the independently held infrastructure identity.
+artifact and decrypt it with the independently held recovery identity.
 Verify its source/run, the pinned journal source, successful native receipt,
 positive authentication and scope-denial observations before accepting it.
 
@@ -715,10 +716,11 @@ The ExternalSecret picks up the new value within its refresh interval.
 ## Repository recovery custody
 
 The maintainer approved retaining essential encrypted recovery data in its
-owning repository on 29 October 2026. Ordinary service keys remain in OpenBao;
-the infrastructure recovery key remains independently available in iCloud
-Keychain. Neither the live state backend nor its sole recovery key may depend
-on a functioning cluster or its OpenBao instance.
+owning repository on 29 October 2026. Ordinary service keys remain in OpenBao.
+The recovery key is the maintainer's post-quantum (ML-KEM-768 + X25519) OpenBao
+recovery key, held independently in their password manager. Neither the live
+state backend nor its sole recovery key may depend on a functioning cluster or
+its OpenBao instance.
 
 `recovery/dns-snapshot.json.age` retains the approved pre-migration export from
 run 40282002745. `recovery/manifest.json` binds its original capture time and
@@ -727,11 +729,20 @@ digest. It is historical DNS inventory, not a current plan or OpenTofu state.
 It does not establish that this repository has imported or manages live resources.
 
 The retained payload was authenticated with its original identity, re-encrypted
-directly to the existing infrastructure recipient, then decrypted and compared
+directly to the existing recovery recipient, then decrypted and compared
 byte-for-byte. The old snapshot identity cannot decrypt this new copy. New
-exports use the same public infrastructure recipient, so another wrapped private
+exports use the same public recovery recipient, so another wrapped private
 key is unnecessary. Preserve the temporary source copies until the protected
 merge and a fresh repository checkout's authenticated recovery are verified.
+
+On 16 December 2026 every retained file in `recovery/`, `recovery/state/` and
+`recovery/backend-source/` moved to the post-quantum recovery key the same way.
+Each file was decrypted with its previous identity and re-encrypted directly to
+the new recipient in one private pipe, then decrypted with the new identity, and
+its SHA-256 was compared with the original plaintext's. Plaintext digests, lineage,
+serial and source bindings are unchanged; only the recipient and the ciphertext
+digests changed. The first-apply approval's `stateManifestSha256` follows the
+re-encrypted initial generation.
 
 Run `bash scripts/check-recovery-package.sh .` before using the package. CI
 checks the exact file inventory, metadata shape, recipient binding, age header
@@ -739,8 +750,8 @@ and ciphertext digest. Its `CHECKED` result does not claim decryption or provide
 recovery. Actual recovery must use the independently held identity through an
 approved secure identity input and verify authenticated decryption. Keep any
 operator scratch private and temporary; never put key values into shell commands,
-history, logs or this repository. This change does not implement automatic CLI
-access to synchronized Keychain items.
+history, logs or this repository. Nothing here reads the password manager
+automatically.
 
 Reviewed desired configuration belongs here. Cloudflare's API can provide a
 current inventory for comparison and import, so there is no need for a second
@@ -791,7 +802,7 @@ bash scripts/prepare-state-recovery-package.sh "$PWD" \
 The inputs are an OpenTofu version-4 state and the JSON form of the complete
 `production.auto.tfvars` configuration. The canonical `cloudflare_zone.primary`
 in state must bind the same account and zone as those variables. Packaging
-freezes both input files, encrypts them to the existing infrastructure recipient
+freezes both input files, encrypts them to the existing recovery recipient
 and reserves a new destination; it never overwrites an existing generation,
 contacts a provider, imports, initializes a backend or applies anything. Private
 scratch is removed on exit. Keep input files in approved private custody.
@@ -877,7 +888,7 @@ an authoritative infrastructure state generation.
 
 Only `CLOUDFLARE_STATE_BACKEND=VERIFIED scope=synthetic-state` together with the
 native encrypted evidence accepts this prerequisite. Download and authenticate
-the encrypted archive with the independently held infrastructure identity.
+the encrypted archive with the independently held recovery identity.
 Credential responses and authorization headers are excluded from that archive.
 An early dispatch or configuration refusal may produce no archive. A failed
 run is not rerun: diagnose its recorded stage and native evidence before a new
@@ -936,7 +947,7 @@ applies. Keep the original authenticated recovery generation throughout.
    recovery job also runs after a first-job failure so a completed copy can be
    inspected without repeating or forcing it.
 5. Download and authenticate both encrypted captures with the independent
-   infrastructure identity. Check the recovered lineage, logical contents and
+   recovery identity. Check the recovered lineage, logical contents and
    serial, native migration log, actual lock refusal and provider plans. Retain
    the authenticated post-migration generation in `recovery/backend-source/`
    through a signed, reviewed data-only PR, preserving the earlier generation in
