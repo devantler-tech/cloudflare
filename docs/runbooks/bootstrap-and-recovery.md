@@ -747,17 +747,18 @@ re-encrypted initial generation. Workflow artifacts, evidence archives, tags and
 data branches created before that date were encrypted to the previous recipient
 and do not open with the recovery identity. Only state manifests record a
 recipient, so read an encrypted file's age header before decrypting it: a second
-line starting `-> mlkem768x25519` is the recovery key, `-> X25519` the previous
-one. Recover from the re-encrypted files in `recovery/`, not from older copies.
+line starting `-> X25519` needs the previous identity, and one starting
+`-> mlkem768x25519` needs a post-quantum identity such as the recovery key.
+Recover from the re-encrypted files in `recovery/`, not from older copies.
 
 When the recovery key is replaced, move every file under `recovery/` the same
 way, in one reviewed change that also updates the recipient file and manifests.
 The package checks never decrypt, so they keep printing `CHECKED` for files the
 retired key alone can open: authenticate every moved file with the new identity
 from a fresh checkout after merge. Retire the previous identity only after that,
-and only once no package made before the change still awaits retention. The
-checks refuse such a package as `ciphertext-format` once the recipient changes,
-and only the previous identity can re-encrypt it.
+and only once no package made before the change still awaits retention: such a
+package is encrypted to the previous recipient, and only the previous identity
+can re-encrypt it.
 
 Run `bash scripts/check-recovery-package.sh .` before using the package. CI
 checks the exact file inventory, metadata shape, recipient binding, age header
