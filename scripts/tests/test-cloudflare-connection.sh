@@ -117,7 +117,7 @@ run_probe wrong-zone 2 1
 run_probe invalid-account 2 1
 run_probe inactive 2 2
 
-# Parse the workflow with yq, as test-deploy-observe-only.sh does.
+# Parse the workflow with yq, as test-deploy-management-policies.sh does.
 workflow="$repo_root/.github/workflows/cloudflare-connection.yaml"
 yq -o=json '.' "$workflow" >"$work_dir/workflow.json"
 

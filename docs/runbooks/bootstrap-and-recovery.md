@@ -171,9 +171,9 @@ restore the server instead of moving the MX.
 
 The MX and SPF records are `DNSRecord`s in `deploy/dns-record-apex.yaml`, and
 the DMARC record is in the `DNSEndpoint` in `deploy/dns-endpoint.yaml`.
-external-dns applies a DMARC change. The `DNSRecord`s only observe until a later
-change grants `Update`, so until then an MX or SPF change is made in the
-dashboard and `deploy/dns-record-apex.yaml` is changed to match. After a
+external-dns applies a DMARC change, and Crossplane applies an MX or SPF change
+once the release that carries it is live. Never change these records in the
+dashboard: Crossplane sets them back to `deploy/`. After a
 change to these records, check them on 1.1.1.1 and 8.8.8.8, and after the old
 TTL send one message from the company mailbox to an outside mailbox. Its headers
 must say `spf=pass`, `dkim=pass` and `dmarc=pass`.

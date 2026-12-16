@@ -17,7 +17,7 @@ bash scripts/tests/test-dns-snapshot.sh
 bash scripts/tests/test-bootstrap-inventory.sh
 bash scripts/tests/test-recovery-package.sh
 bash scripts/tests/test-recovery-package.sh pq
-bash scripts/tests/test-deploy-observe-only.sh
+bash scripts/tests/test-deploy-management-policies.sh
 bash scripts/tests/test-deploy-journal-retention.sh
 bash scripts/tests/test-substitute-flux-variables.sh
 bash scripts/tests/test-alert-journal-native.sh

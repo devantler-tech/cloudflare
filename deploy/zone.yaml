@@ -2,8 +2,10 @@
 # The devantler.tech zone, found by its name, so no zone or account ID is
 # written down. It is a full zone.
 #
-# Crossplane only observes it (managementPolicies) until a later change grants
-# Update (ADR 0003, decision 6): it changes nothing. The zone never gets the
+# Crossplane only observes it (managementPolicies): the zone declares only its
+# name, so there is nothing to update, and a new zone gets new name servers
+# that the registrar must be given, so a lost zone is recreated by hand. The
+# zone never gets the
 # Delete management policy: with it, deleting this resource would delete the
 # zone and every record in it.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1

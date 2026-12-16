@@ -12,8 +12,8 @@ The devantler-tech Cloudflare account as a Crossplane GitOps platform tenant
 external-dns `DNSEndpoint`, and `provider-cloudflare` managed resources for the
 zone, its settings, the apex records, the R2 buckets and the journal's
 retention lock. Each object came to `deploy/` by adoption, never by recreation.
-OpenTofu is gone. Every managed resource stays Observe-only until a later
-change grants `Update` (ADR 0003, decision 6).
+OpenTofu is gone. Crossplane observes, creates and updates; it never deletes
+(ADR 0003, decision 4). The zone and the OpenTofu state bucket only observe.
 Never write a zone or account ID, a token scope or an IP condition into
 `deploy/`: those come from OpenBao. A private value that `deploy/` must still
 use, such as the portal journal's bucket name, is a Flux variable,

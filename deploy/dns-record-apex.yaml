@@ -5,10 +5,11 @@
 # once it owned the apex MX and TXT records. So each is a DNSRecord (ADR 0003,
 # decision 2).
 #
-# Until the provider's view is checked against this file, they only observe
-# (managementPolicies): they change nothing. No external name is set: the
-# provider adopts the zone's record of each one's name, type and content and
-# records its ID as the external name.
+# Crossplane keeps each record as below (managementPolicies): Update changes a
+# record that drifts, and Create makes it again if it is deleted. No external
+# name is set here: the provider adopted the zone's record of each one's name,
+# type and content and recorded its ID as the external name. No record gets
+# Delete, so deleting one of these resources leaves its record in place.
 #
 # `apex`: a proxied CNAME that follows www to the platform gateway, which
 # Cloudflare flattens at the apex.
@@ -19,6 +20,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -40,6 +43,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -62,6 +67,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -81,6 +88,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -100,6 +109,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
