@@ -102,8 +102,16 @@ jobs:
           "$RUNNER_TEMP/crossplane" version --client
         shell: bash
       - name: Build manifests
-        # kubectl, with its built-in kustomize, is preinstalled on the runner.
-        run: kubectl kustomize deploy > "$RUNNER_TEMP/manifests.yaml"
+        # kubectl, with its built-in kustomize, is preinstalled on the runner. The
+        # Platform's Flux Kustomization then substitutes the private values it reads
+        # from OpenBao; this does the same with placeholders the schemas accept, and
+        # fails on any variable not listed here, because Flux would substitute an
+        # empty string for it. List a new variable here and in the Platform's
+        # cloudflare-tenant-variables in one change.
+        run: |
+          kubectl kustomize deploy |
+            bash scripts/substitute-flux-variables.sh CLOUDFLARE_PORTAL_JOURNAL_BUCKET \
+              > "$RUNNER_TEMP/manifests.yaml"
         shell: bash
       - name: Validate manifests against the provider the Platform runs
         run: bash scripts/validate-crossplane-schemas.sh "$RUNNER_TEMP/crossplane" "$RUNNER_TEMP/manifests.yaml"

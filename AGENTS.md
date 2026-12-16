@@ -21,11 +21,17 @@ the change that deletes the OpenTofu apply workflows has merged with no apply
 queued or running. DNS records move one record set at a time through the
 runbook's handover instead, and every handover finishes first (ADR 0003, decisions 5 and 6).
 Never write a zone or account ID, a token scope or an IP condition into
-`deploy/`: those come from OpenBao. A changed record in
+`deploy/`: those come from OpenBao. A private value that `deploy/` must still
+use, such as the portal journal's bucket name, is a Flux variable,
+`${CLOUDFLARE_PORTAL_JOURNAL_BUCKET}`: the platform's Flux Kustomization
+substitutes it from OpenBao (`secret/infrastructure/cloudflare/tenant-variables`).
+A new variable goes into OpenBao and the CI `Build manifests` step's list in the
+same change. A changed record in
 `deploy/dns-endpoint.yaml` needs the platform's `restrict-explicit-dns-records`
 allow-list changed first. CI validates `deploy/` against the provider release
 and the external-dns `DNSEndpoint` CRD the platform runs
-(`scripts/validate-crossplane-schemas.sh` and its self-test).
+(`scripts/validate-crossplane-schemas.sh` and its self-test), after
+`scripts/substitute-flux-variables.sh` puts placeholders in for the variables.
 
 Platform-specific consumers stay in `devantler-tech/platform`: ExternalSecrets,
 external-dns, cert-manager issuers, backup destinations, egress, admission
