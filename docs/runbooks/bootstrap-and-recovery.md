@@ -203,6 +203,12 @@ verified workflow. Pass its journal and control digests as the respective scope
 inputs to the protected Platform rehearsal through standard input. Keep the
 receipt and identity out of logs and remove the temporary files after dispatch.
 
+If the journal bucket is lost, Crossplane creates the bucket and its lock again
+as two resources, so a new bucket can briefly have no lock. A lock also protects
+objects written before it, so only a delete in that gap gets through. The
+journal counts as recovered only once this workflow succeeds, because it reads
+the live lock back.
+
 ## Exercise public witness discovery
 
 The public witness discovery trial is being redesigned on Crossplane in
