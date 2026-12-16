@@ -1,4 +1,5 @@
-// Command check-native-workspace-list verifies the OpenTofu backend workspace listing.
+// Command check-native-workspace-list verifies that one R2 object listing is complete
+// and holds exactly the expected keys: none, or the witness bucket's two staged objects.
 package main
 
 import (

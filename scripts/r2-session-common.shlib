@@ -1,0 +1,20 @@
+# shellcheck shell=bash
+# Pure validation of R2 temporary credentials, shared by the callers that
+# request them and by their negative tests.
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/state-recovery-common.shlib"
+
+# Admit only one unambiguous, bounded native temporary-credential response.
+# Reject missing/extra fields and unsafe header characters without printing it.
+backend_session() {
+  local file=$1
+  [[ -f "$file" && ! -L "$file" && $(wc -c <"$file") -le 32768 ]] || return 1
+  state_unique_json "$file" || return 1
+  jq -e '
+    .success==true and (.errors==null or .errors==[]) and
+    (.result|keys)==["accessKeyId","secretAccessKey","sessionToken"] and
+    (.result.accessKeyId|type=="string" and test("^[a-f0-9]{32}$")) and
+    (.result.secretAccessKey|type=="string" and test("^[a-f0-9]{64}$")) and
+    (.result.sessionToken|type=="string" and length>=16 and length<=6144 and test("^[A-Za-z0-9._~+/=-]+$"))
+  ' "$file" >/dev/null 2>&1
+}

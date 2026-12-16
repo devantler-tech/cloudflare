@@ -23,11 +23,9 @@ export ISSUER_FIXTURE_ACCOUNT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export ISSUER_FIXTURE_BUCKET=fictional-recovery-journal
 export PATH="$base/bin:$PATH"
 mkdir -p "$base/bin" "$base/request" "$RUNNER_TEMP"
-cp .github/chainguard/portal-rehearsal-dispatch.sts.yaml "$base/dispatch-policy.yaml"
-printf 'jsonencode(yamldecode(file("dispatch-policy.yaml")))\n' |
-  env -i PATH="$PATH" CHECKPOINT_DISABLE=1 tofu -chdir="$base" console -no-color |
+yq -o=json '.' .github/chainguard/portal-rehearsal-dispatch.sts.yaml |
   jq -e --arg workflow 'devantler-tech/platform/.github/workflows/verify-paired-portal-restore-fixture.yaml@refs/heads/main' '
-    fromjson | . as $policy |
+    . as $policy |
     keys==["claim_pattern","issuer","permissions","subject"] and
     .issuer=="https://token.actions.githubusercontent.com" and .subject=="repo:devantler-tech/platform:environment:prod" and
     .permissions=={actions:"write"} and

@@ -6,20 +6,14 @@ also applies.
 
 ## What this repo is
 
-The cluster-independent declarative owner for Cloudflare resources that must
-exist before the Kubernetes platform, Flux, or Crossplane can start. It manages
-the account boundary, the primary zone, bootstrap DNS, R2 buckets and lifecycle
-rules, and scoped Cloudflare service tokens with OpenTofu.
-
-This repository is becoming a Crossplane GitOps platform tenant
+The devantler-tech Cloudflare account as a Crossplane GitOps platform tenant
 ([ADR 0003](docs/adr/0003-the-repository-becomes-the-crossplane-tenant.md)).
 `deploy/` holds what the platform applies: the zone's DNS records as an
-external-dns `DNSEndpoint`, and `provider-cloudflare` managed resources. Each
-object moves from OpenTofu to `deploy/` by adoption, never by recreation. A
-managed resource stays Observe-only until OpenTofu can no longer write it: until
-the change that deletes the OpenTofu apply workflows has merged with no apply
-queued or running. DNS records move one record set at a time through the
-runbook's handover instead, and every handover finishes first (ADR 0003, decisions 5 and 6).
+external-dns `DNSEndpoint`, and `provider-cloudflare` managed resources for the
+zone, its settings, the apex records, the R2 buckets and the journal's
+retention lock. Each object came to `deploy/` by adoption, never by recreation.
+OpenTofu is gone. Every managed resource stays Observe-only until a later
+change grants `Update` (ADR 0003, decision 6).
 Never write a zone or account ID, a token scope or an IP condition into
 `deploy/`: those come from OpenBao. A private value that `deploy/` must still
 use, such as the portal journal's bucket name, is a Flux variable,
@@ -48,37 +42,15 @@ protected `main` on push. The scan requires zero findings and fixes.
 
 ## Maintenance
 
-- Use OpenTofu 1.12.x and the official Cloudflare provider version pinned in
-  `versions.tf`.
 - Pass credentials only through environment variables or the approved private
-  CI secret store. Never commit plaintext credentials, private keys, state or
-  plans. The maintainer-approved exception is authenticated ciphertext for
+  CI secret store. Never commit plaintext credentials, private keys or token
+  values. The maintainer-approved exception is authenticated ciphertext for
   essential bootstrap recovery in `recovery/`, bound by its registered package
   validator and an independently recoverable key. Ordinary service credentials
-  stay in OpenBao. Paired state packages bind encrypted state and desired
-  configuration to their reviewed source and run; authenticate recovery with
-  the independently held identity before using either file.
-- Import every existing resource before any apply. During migration, convert
-  the plan to JSON and run `scripts/assert-no-destructive-plan.sh`; any delete
-  or replacement is a hard stop.
-- Keep the state backend and execution path independent of Kubernetes, Flux,
-  Crossplane, OpenBao, and cluster-hosted runners. GitHub-hosted runners are the
-  automation boundary.
-- Keep `prevent_destroy` on the zone and every R2 bucket. A reviewed change may
-  replace a DNS record only after the import migration is complete; zone or
-  bucket destruction requires a separate, explicit change to that lifecycle
-  boundary.
-- The guarded DNS apply deletes a DNS record only through
-  `.github/dns-retirements.json`: one reviewed entry per record, naming its
-  `address`, `name`, `type` and current `content`, in the change that removes
-  the record from `dns.tf`. `scripts/assert-no-destructive-plan.sh` and
-  `scripts/check-dns-plan.jq` admit only a pure delete that matches its entry;
-  replacements, unlisted deletes and deletes of anything but a DNS record stay
-  refused. Remove an entry once its deletion is applied.
+  stay in OpenBao.
+- Keep the manual workflows on GitHub-hosted runners, never cluster-hosted
+  ones. The read-only checks and the DNS snapshot depend on nothing in the
+  cluster, so they still work while the platform is down.
+- Never give the zone or an R2 bucket the `Delete` management policy. Deleting
+  the resource would then delete the zone or the bucket.
 - Run `scripts/test.sh` before every PR.
-- The confirmed main-only state-bootstrap workflow is a programmed data writer.
-  It owns `recovery/cloudflare-state-<run>` branches and immutable
-  `cloudflare-state-<run>-before` / `-result` tags. It writes only the registered
-  ciphertext package and its fixed custody receipt, never `main` or credentials.
-  Provider apply requires a successful custody check at that exact main revision.
-

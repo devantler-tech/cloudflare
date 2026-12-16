@@ -1,0 +1,71 @@
+# shellcheck shell=bash
+# The fixed R2 bucket profiles and the provider readback of their protections.
+# shellcheck source=scripts/state-recovery-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/state-recovery-common.shlib"
+
+# Each bucket profile has a fixed jurisdiction. The portal journal's name is
+# private. The other profiles have fixed names.
+bucket_profile_jurisdiction() {
+  case ${1:-} in portal-journal | portal-rehearsal-control) printf eu ;; platform-recovery | platform-recovery-rehearsal | witness-discovery) printf default ;; *) return 1 ;; esac
+}
+bucket_profile_name() {
+  local profile=$1 private=${2:-}
+  case $profile in
+    portal-journal) printf '%s' "$private" ;;
+    platform-recovery | platform-recovery-rehearsal | portal-rehearsal-control) printf '%s' "$profile" ;;
+    witness-discovery) printf world-at-ruin-witness-discovery ;;
+    *) return 1 ;;
+  esac
+}
+
+# Establish a bucket's effective protections from Cloudflare readback. The
+# journal must carry its 30-day lock. The recovery and witness buckets must
+# permit their owners to remove objects. The witness bucket and both rehearsal
+# buckets must have their development URL disabled, and both rehearsal buckets
+# no custom domain.
+portal_journal_live_protection() {
+  local profile=$1 bucket=$2 properties=$3 lock=$4 lifecycle=$5 domain=${6:-} custom_domains=${7:-} file jurisdiction
+  jurisdiction=$(bucket_profile_jurisdiction "$profile") || return 1
+  for file in "$properties" "$lock" "$lifecycle"; do
+    [[ -f $file && ! -L $file && $(wc -c <"$file") -le 32768 ]] || return 1
+    state_unique_json "$file" || return 1
+    jq -e '.success==true and (.errors==null or .errors==[]) and (.result|type=="object")' "$file" >/dev/null 2>&1 || return 1
+  done
+  jq -e --arg bucket "$bucket" --arg jurisdiction "$jurisdiction" \
+    '.result | .name==$bucket and (.jurisdiction // "default")==$jurisdiction and .storage_class=="Standard"' \
+    "$properties" >/dev/null 2>&1 || return 1
+  if [[ $profile != portal-journal ]]; then
+    jq -e '.result.rules | . == null or (type=="array" and length==0)' "$lock" >/dev/null 2>&1 || return 1
+  else
+    jq -e '.result.rules | type=="array" and length==1 and
+      (.[0] | .id=="account-removal-retention" and .enabled==true and .prefix=="" and
+        .condition.type=="Age" and .condition.maxAgeSeconds==2592000 and .condition.date==null)' \
+      "$lock" >/dev/null 2>&1 || return 1
+  fi
+  if [[ $profile == witness-discovery || $profile == portal-rehearsal-control || $profile == platform-recovery-rehearsal ]]; then
+    [[ $bucket == "$(bucket_profile_name "$profile")" && -f $domain && ! -L $domain &&
+    $(wc -c <"$domain") -le 32768 ]] || return 1
+    state_unique_json "$domain" || return 1
+    jq -e '.success==true and (.errors==null or .errors==[]) and .result.enabled==false' \
+      "$domain" >/dev/null 2>&1 || return 1
+  fi
+  if [[ $profile == portal-rehearsal-control || $profile == platform-recovery-rehearsal ]]; then
+    [[ -f $custom_domains && ! -L $custom_domains && $(wc -c <"$custom_domains") -le 32768 ]] || return 1
+    state_unique_json "$custom_domains" || return 1
+    jq -e '.success==true and (.errors==null or .errors==[]) and .result.domains==[]' \
+      "$custom_domains" >/dev/null 2>&1 || return 1
+  fi
+  jq -e --arg profile "$profile" '
+    def default_multipart_abort:
+      type=="object" and (del(.deleteObjectsTransition,.storageClassTransitions)|keys)==
+        ["abortMultipartUploadsTransition","conditions","enabled","id"] and
+      (.id|type=="string" and length>0) and .enabled==true and
+      (.conditions=={} or .conditions=={prefix:""}) and
+      .abortMultipartUploadsTransition=={condition:{type:"Age",maxAge:604800}} and
+      .deleteObjectsTransition==null and (.storageClassTransitions==null or .storageClassTransitions==[]);
+    .result | (if has("rules") then .rules else [] end) |
+    type=="array" and (if $profile=="platform-recovery-rehearsal" then
+        length==0 or (length==1 and (.[0]|default_multipart_abort))
+      else all(.[]; (.enabled|type=="boolean") and (.enabled==false or .deleteObjectsTransition==null)) end)' \
+    "$lifecycle" >/dev/null 2>&1
+}

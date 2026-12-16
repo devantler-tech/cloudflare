@@ -12,13 +12,12 @@
 # records. The apex CNAME, MX and TXT records are provider-cloudflare
 # DNSRecords instead (dns-record-apex.yaml, ADR 0003, decision 2).
 #
-# The records already exist. They were created by devantler-tech/cloudflare's
-# OpenTofu, and external-dns takes them over through ownership records that
-# repository adds once, so nothing is recreated. Every target, TTL and proxy
-# setting is written exactly as Cloudflare stores it, TXT quotes included, so
-# that takeover changes no value. external-dns gives a record set one TTL, so
-# every record in a set must have the same TTL before its handover. A record
-# without recordTTL keeps Cloudflare's automatic TTL.
+# The records existed before this file. external-dns took them over through
+# one-time ownership records, so nothing was recreated. Every target, TTL and
+# proxy setting is written exactly as Cloudflare stores it, TXT quotes
+# included, so that takeover changed no value. external-dns gives a record set
+# one TTL, so every record in a set has the same TTL. A record without
+# recordTTL keeps Cloudflare's automatic TTL.
 #
 # The platform's restrict-explicit-dns-records policy admits exactly this
 # endpoint list, in this tenant's namespace and under this name.

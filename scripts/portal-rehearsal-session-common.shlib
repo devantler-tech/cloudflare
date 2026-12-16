@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# shellcheck source=scripts/portal-journal-apply-common.shlib
-source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-apply-common.shlib"
+# shellcheck source=scripts/portal-journal-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-journal-common.shlib"
+# shellcheck source=scripts/r2-session-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/r2-session-common.shlib"
 
 readonly rehearsal_platform_repository=devantler-tech/platform
 readonly rehearsal_platform_repo_id=494599576

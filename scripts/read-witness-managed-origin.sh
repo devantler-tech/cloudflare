@@ -22,9 +22,8 @@ visibility=$1
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=scripts/witness-discovery-configuration.shlib
 source "$root/scripts/witness-discovery-configuration.shlib"
-configuration=${CLOUDFLARE_BOOTSTRAP_CONFIGURATION:-}
 provider_token=${CLOUDFLARE_API_TOKEN:-}
-unset CLOUDFLARE_BOOTSTRAP_CONFIGURATION CLOUDFLARE_API_TOKEN
+unset CLOUDFLARE_API_TOKEN
 
 stage=source
 [[ $(git -C "$root" rev-parse HEAD) == "$GITHUB_SHA" ]] || refuse
@@ -32,26 +31,32 @@ gh api --hostname github.com repos/devantler-tech/cloudflare/commits/main 2>/dev
   jq -e --arg sha "$GITHUB_SHA" '.sha==$sha and .commit.verification.verified==true' >/dev/null || refuse
 unset GH_TOKEN GITHUB_TOKEN
 
-stage=configuration
-[[ -n $configuration && ${#configuration} -le 8388608 &&
-  $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || refuse
+stage=scratch
+[[ $(findmnt -n -o FSTYPE --target /dev/shm) == tmpfs ]] || refuse
 umask 077
 scratch=$(mktemp -d /dev/shm/cloudflare-witness-origin.XXXXXXXX)
 trap 'rm -rf -- "$scratch"' EXIT
 trap 'exit 1' INT TERM
-printf '%s' "$configuration" | backend_configuration_input >"$scratch/retained.json" || refuse
-unset configuration
-backend_live_configuration "$root" "$scratch/retained.json" || refuse
-witness_trial_configuration retire "$scratch/retained.json" >/dev/null || refuse
-account=$(jq -er .account_id "$scratch/retained.json") || refuse
+
+# The token reaches curl through stdin. Only a unique JSON body with HTTP 200 counts.
+provider_get() {
+  local url=$1 output=$2 status
+  status=$(printf 'header = "Authorization: Bearer %s"\n' "$provider_token" |
+    curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
+      --connect-timeout 8 --max-time 25 --max-filesize 32768 --silent --request GET \
+      --output "$output" --write-out '%{http_code}' --url "$url" 2>/dev/null) || return 1
+  [[ $status == 200 ]] && state_unique_json "$output"
+}
+
+# Resolve the account from the owned zone, as the rehearsal issuer does.
+stage=account
+[[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || refuse
+provider_get 'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50' "$scratch/zone.json" || refuse
+zone=$(state_zone_binding "$scratch/zone.json") || refuse
+account=$(jq -er .account.id <<<"$zone") || refuse
 
 stage=readback
-[[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || refuse
-status=$(printf 'header = "Authorization: Bearer %s"\n' "$provider_token" |
-  curl --disable --config - --proto '=https' --noproxy '*' --max-redirs 0 \
-    --connect-timeout 8 --max-time 25 --max-filesize 32768 --silent --request GET \
-    --output "$scratch/domain.json" --write-out '%{http_code}' \
-    --url "https://api.cloudflare.com/client/v4/accounts/$account/r2/buckets/world-at-ruin-witness-discovery/domains/managed" 2>/dev/null) || refuse
+provider_get "https://api.cloudflare.com/client/v4/accounts/$account/r2/buckets/world-at-ruin-witness-discovery/domains/managed" \
+  "$scratch/domain.json" || refuse
 unset provider_token
-[[ $status == 200 ]] || refuse
 witness_trial_managed_issuer "$visibility" "$scratch/domain.json" || refuse

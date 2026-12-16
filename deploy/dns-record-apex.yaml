@@ -3,8 +3,7 @@
 # names a record's ownership record by splitting the name at its first dot, so
 # the apex's would fall outside the zone, and it would delete the apex CNAME
 # once it owned the apex MX and TXT records. So each is a DNSRecord (ADR 0003,
-# decision 2). The `cloudflare_dns_record` resource named above each one in
-# dns.tf still manages it.
+# decision 2).
 #
 # Until the provider's view is checked against this file, they only observe
 # (managementPolicies): they change nothing. No external name is set: the
