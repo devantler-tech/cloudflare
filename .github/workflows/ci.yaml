@@ -19,7 +19,7 @@ jobs:
     name: MegaLinter
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@522cfa68494b1276acaf866f38f285ca1ead4e02 # v26.12.16
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
     with:
       validate-workflow-queues: true
 
@@ -119,7 +119,7 @@ jobs:
   retired-repo-links:
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@522cfa68494b1276acaf866f38f285ca1ead4e02 # v26.12.16
+    uses: devantler-tech/.github/.github/workflows/validate-retired-repo-links.yaml@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
 
   required-checks:
     name: CI - Required Checks
@@ -130,7 +130,7 @@ jobs:
       actions: read
     steps:
       - name: ✅ Aggregate job checks
-        uses: devantler-tech/.github/actions/aggregate-job-checks@522cfa68494b1276acaf866f38f285ca1ead4e02 # v26.12.16
+        uses: devantler-tech/.github/actions/aggregate-job-checks@b155208c9ede77fc0da9d390c30cdf8a18c9f5f6 # v26.12.20
         with:
           check-workflow-startup: "true"
           job-results: >-
