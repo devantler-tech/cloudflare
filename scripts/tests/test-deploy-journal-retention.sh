@@ -28,11 +28,16 @@ journal_protected() {
     def of(kind; field): [.[] | select(.kind == kind and .spec.forProvider[field] == $bucket)];
     def deletes: (.spec.managementPolicies // ["*"]) | any(.[]; . == "*" or . == "Delete");
     # Flux substitutes variables after this render, so the only one allowed is the
-    # journal, spelled exactly, as a bucket name. Anywhere else a variable could
-    # change a kind, a policy or a name the checks below compare.
+    # journal, spelled exactly, as the bucket an R2 resource names. Anywhere else a
+    # variable could change a kind, a policy or a name the checks below compare,
+    # or publish the private name of the journal, as a DNS record would.
+    def bucket_field($p):
+      ((.apiVersion // "") | test("^cloudflare\\.m\\.crossplane\\.io/")) and
+      ((.kind == "R2Bucket" and $p == ["spec", "forProvider", "name"]) or
+        (.kind as $k | ["R2BucketLock", "R2BucketLifecycle", "R2ManagedDomain"] | index($k)) != null and
+        $p == ["spec", "forProvider", "bucketName"]);
     ([.[] as $d | $d | paths(type == "string") as $p | ($d | getpath($p)) as $v |
-      select(($v | contains("$")) and ($v != $bucket or
-        ($p != ["spec", "forProvider", "name"] and $p != ["spec", "forProvider", "bucketName"])))]
+      select(($v | contains("$")) and ($v != $bucket or ($d | bucket_field($p) | not)))]
       | length == 0)
     and ([.[] | paths | .[] | strings | select(contains("$"))] | length == 0)
     and ([.[] | select((.apiVersion // "") | test("^cloudflare\\.m\\.crossplane\\.io/"))] |
@@ -187,6 +192,14 @@ verdict 1 'a variable in a key' "$good
 $(lifecycle "$expire" "$witness" | sed "s/^    bucketName: /    \${FIELD:=bucketName}: /")"
 verdict 1 'the journal variable in another field' "$good
 $(lifecycle "$expire" "$witness" | sed "s/^    jurisdiction: eu$/    jurisdiction: $journal/")"
+verdict 1 'the journal variable as a DNS record name' "$good
+$(resource DNSRecord "$(printf '    name: %s\n    type: TXT' "$journal")")"
+verdict 1 'the journal variable as the name of a lock' "$good
+$(renamed "$(resource R2BucketLock "$(printf '    name: %s\n    bucketName: %s\n    jurisdiction: eu' "$journal" "$witness")")")"
+verdict 1 'the journal variable in a bucket of another API group' "$good
+$(renamed "$(bucket eu)" | sed 's|^apiVersion: cloudflare.m.crossplane.io/v1alpha1$|apiVersion: example.com/v1|')"
+verdict 1 'a custom domain on the journal' "$good
+$(resource R2CustomDomain "$(printf '    bucketName: %s\n    domain: journal.example.com' "$journal")")"
 verdict 2 'a document that does not render' 'not: [valid'
 
 status=0

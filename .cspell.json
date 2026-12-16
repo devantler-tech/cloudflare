@@ -30,6 +30,7 @@
     "filesize",
     "fromdateiso",
     "fromjson",
+    "getpath",
     "gnubin",
     "GOFLAGS",
     "golangci",
