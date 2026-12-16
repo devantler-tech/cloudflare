@@ -211,50 +211,6 @@ GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts
 jq '.sender.id=296234498' "$GITHUB_EVENT_PATH" >"$base/wrong-sender.json"
 GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts/issue-portal-rehearsal-sessions.sh issue
 
-(
-  export GITHUB_ACTOR=devantler GITHUB_ACTOR_ID=26203420
-  export GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/verify-portal-rehearsal-scopes.yaml@refs/heads/main
-  export GITHUB_EVENT_PATH="$base/scope-event.json"
-  export CONFIRMATION=VERIFY_PORTAL_REHEARSAL_SCOPES EXPECTED_HEAD="$GITHUB_SHA" RECEIPT_RECIPIENT="$recipient"
-  jq -nc --arg head "$EXPECTED_HEAD" --arg recipient "$RECEIPT_RECIPIENT" '
-    {sender:{login:"devantler",id:26203420,type:"User"},repository:{full_name:"devantler-tech/cloudflare"},
-      inputs:{confirmation:"VERIFY_PORTAL_REHEARSAL_SCOPES",expected_head:$head,receipt_recipient:$recipient}}
-  ' >"$GITHUB_EVENT_PATH"
-  receipt="$RUNNER_TEMP/portal-rehearsal-scopes.age"
-  before=$(wc -l <"$base/provider-calls")
-  bash scripts/verify-portal-rehearsal-scopes.sh >"$base/scope.log"
-  grep -qx 'PORTAL_REHEARSAL_SCOPES=VERIFIED' "$base/scope.log"
-  age -d -i "$base/identity.key" "$receipt" |
-    jq -e --arg run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" --arg journal "$journal_scope" --arg control "$control_scope" '
-      .=={schemaVersion:1,kind:"portal-rehearsal-scope-receipt",run:$run,head:$head,
-        journalScopeSha256:$journal,controlScopeSha256:$control}
-    ' >/dev/null
-  [[ $(tail -n "+$((before + 1))" "$base/provider-calls" | grep -c '^GET ') == 7 ]]
-  [[ $(wc -l <"$base/provider-calls") -eq $((before + 7)) ]]
-  mv "$receipt" "$base/verified-scopes.age"
-
-  expect_scope_refusal() {
-    local stage=$1
-    if bash scripts/verify-portal-rehearsal-scopes.sh >"$base/refusal.log" 2>&1; then
-      printf 'Expected scope receipt refusal at %s\n' "$stage" >&2
-      exit 1
-    fi
-    grep -qx "PORTAL_REHEARSAL_SCOPES=UNVERIFIED stage=$stage" "$base/refusal.log"
-    [[ ! -e $receipt ]]
-    [[ $(grep -c '^POST ' "$base/provider-calls") == 2 ]]
-  }
-  GITHUB_RUN_ATTEMPT=2 expect_scope_refusal dispatch
-  RECEIPT_RECIPIENT=unbound expect_scope_refusal dispatch
-  ISSUER_SCENARIO=public-control expect_scope_refusal control
-)
-
-unset CLOUDFLARE_API_TOKEN
-mkdir "$base/missing-digest"
-: >"$base/missing-digest-output"
-RUNNER_TEMP="$base/missing-digest" GITHUB_OUTPUT="$base/missing-digest-output" ISSUER_SCENARIO=missing-digest \
-  expect_refusal authorization-digest bash scripts/issue-portal-rehearsal-sessions.sh admit
-[[ ! -s $base/missing-digest-output ]]
-
 # The bucket protection readback the rehearsal uses, with every bucket profile
 # it still checks. Synthetic provider responses only.
 (
@@ -435,5 +391,49 @@ JSON
   if portal_journal_live_protection "${fixture_protection[@]:0:4}" "$scratch/fixture-transition.json" "${fixture_protection[@]:5}"; then exit 1; fi
   printf '%s\n' 'PASS: recovery rehearsal readback allows default multipart abort and rejects public access, object expiration and storage transitions.'
 )
+
+(
+  export GITHUB_ACTOR=devantler GITHUB_ACTOR_ID=26203420
+  export GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/verify-portal-rehearsal-scopes.yaml@refs/heads/main
+  export GITHUB_EVENT_PATH="$base/scope-event.json"
+  export CONFIRMATION=VERIFY_PORTAL_REHEARSAL_SCOPES EXPECTED_HEAD="$GITHUB_SHA" RECEIPT_RECIPIENT="$recipient"
+  jq -nc --arg head "$EXPECTED_HEAD" --arg recipient "$RECEIPT_RECIPIENT" '
+    {sender:{login:"devantler",id:26203420,type:"User"},repository:{full_name:"devantler-tech/cloudflare"},
+      inputs:{confirmation:"VERIFY_PORTAL_REHEARSAL_SCOPES",expected_head:$head,receipt_recipient:$recipient}}
+  ' >"$GITHUB_EVENT_PATH"
+  receipt="$RUNNER_TEMP/portal-rehearsal-scopes.age"
+  before=$(wc -l <"$base/provider-calls")
+  bash scripts/verify-portal-rehearsal-scopes.sh >"$base/scope.log"
+  grep -qx 'PORTAL_REHEARSAL_SCOPES=VERIFIED' "$base/scope.log"
+  age -d -i "$base/identity.key" "$receipt" |
+    jq -e --arg run "$GITHUB_RUN_ID" --arg head "$GITHUB_SHA" --arg journal "$journal_scope" --arg control "$control_scope" '
+      .=={schemaVersion:1,kind:"portal-rehearsal-scope-receipt",run:$run,head:$head,
+        journalScopeSha256:$journal,controlScopeSha256:$control}
+    ' >/dev/null
+  [[ $(tail -n "+$((before + 1))" "$base/provider-calls" | grep -c '^GET ') == 7 ]]
+  [[ $(wc -l <"$base/provider-calls") -eq $((before + 7)) ]]
+  mv "$receipt" "$base/verified-scopes.age"
+
+  expect_scope_refusal() {
+    local stage=$1
+    if bash scripts/verify-portal-rehearsal-scopes.sh >"$base/refusal.log" 2>&1; then
+      printf 'Expected scope receipt refusal at %s\n' "$stage" >&2
+      exit 1
+    fi
+    grep -qx "PORTAL_REHEARSAL_SCOPES=UNVERIFIED stage=$stage" "$base/refusal.log"
+    [[ ! -e $receipt ]]
+    [[ $(grep -c '^POST ' "$base/provider-calls") == 2 ]]
+  }
+  GITHUB_RUN_ATTEMPT=2 expect_scope_refusal dispatch
+  RECEIPT_RECIPIENT=unbound expect_scope_refusal dispatch
+  ISSUER_SCENARIO=public-control expect_scope_refusal control
+)
+
+unset CLOUDFLARE_API_TOKEN
+mkdir "$base/missing-digest"
+: >"$base/missing-digest-output"
+RUNNER_TEMP="$base/missing-digest" GITHUB_OUTPUT="$base/missing-digest-output" ISSUER_SCENARIO=missing-digest \
+  expect_refusal authorization-digest bash scripts/issue-portal-rehearsal-sessions.sh admit
+[[ ! -s $base/missing-digest-output ]]
 
 printf '%s\n' 'PASS: protected receipt and issuance, read-only scope verification, exact session privileges and run binding.'
