@@ -83,7 +83,7 @@ You need:
   check, and [yq](https://github.com/mikefarah/yq) v4.44 or newer (v4.12 cannot
   parse its `to_json`);
 - [ShellCheck](https://github.com/koalaman/shellcheck#installing), `jq`, and
-  [age](https://github.com/FiloSottile/age) (`age` and `age-keygen` on `PATH`;
+  [age](https://github.com/FiloSottile/age) 1.3 or later (`age` and `age-keygen` on `PATH`;
   CI verifies the pinned 1.3.2 release archive before using it);
 - Bash 5 or newer as `bash` on `PATH`, GNU coreutils `timeout`, Go, curl
   with AWS V4 signing support, `zip`, and `unzip`; and

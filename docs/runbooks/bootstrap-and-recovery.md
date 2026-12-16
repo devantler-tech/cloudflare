@@ -19,7 +19,8 @@ The workflow never imports, plans, applies or changes provider resources.
 This follows GitHub's [manual workflow controls](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 and [environment-variable input handling](https://docs.github.com/en/actions/reference/security/secure-use#use-an-intermediate-environment-variable).
 
-- OpenTofu 1.12.x, `jq`, and `age` (to decrypt and check the DNS snapshot).
+- OpenTofu 1.12.x, `jq`, and `age` 1.3 or later, which the post-quantum recovery
+  key needs (to decrypt and check the DNS snapshot).
 - A short-lived Cloudflare bootstrap token with only the permissions needed to
   read and import the inventoried resources.
 - Separate R2 S3 credentials scoped only to the state bucket and state object.
@@ -50,7 +51,7 @@ lock live DNS: retain a quiet change window and compare again before import.
 This is a DNS snapshot, not a full account inventory or independent state.
 
 Download the single `dns-snapshot.json.age` from the completed run into the
-approved private recovery folder. Decrypt privately with the infrastructure
+approved private recovery folder. Decrypt privately with the recovery
 identity, check the source revision, owned-zone binding and complete records,
 then confirm the encrypted recovery copy is readable before deleting the
 Actions artifact. Retention is capped at one day; it is transport, never the
@@ -742,7 +743,11 @@ the new recipient in one private pipe, then decrypted with the new identity, and
 its SHA-256 was compared with the original plaintext's. Plaintext digests, lineage,
 serial and source bindings are unchanged; only the recipient and the ciphertext
 digests changed. The first-apply approval's `stateManifestSha256` follows the
-re-encrypted initial generation.
+re-encrypted initial generation. Workflow artifacts, evidence archives, tags and
+data branches created before that date were encrypted to the previous recipient
+and do not open with the recovery identity. Check the recipient a run recorded
+before decrypting its output, and recover from the re-encrypted files in
+`recovery/`, not from older copies.
 
 Run `bash scripts/check-recovery-package.sh .` before using the package. CI
 checks the exact file inventory, metadata shape, recipient binding, age header
