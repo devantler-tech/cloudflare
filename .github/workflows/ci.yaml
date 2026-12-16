@@ -45,7 +45,7 @@ jobs:
           tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
 
-      # The runner image provides kubectl and yq (mikefarah), which the
+      # The runner image provides kubectl and Go yq, which the
       # observe-only test and the workflow and policy tests use.
       - name: Validate repository
         run: scripts/test.sh
