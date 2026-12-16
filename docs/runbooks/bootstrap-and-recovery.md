@@ -765,7 +765,7 @@ and ciphertext digest. Its `CHECKED` result does not claim decryption or provide
 recovery. Actual recovery must use the independently held identity through an
 approved secure identity input and verify authenticated decryption. Keep any
 operator scratch private and temporary; never put key values into shell commands,
-history, logs or this repository. Nothing here reads the password manager
+history, logs or this repository. Nothing here fetches the recovery key
 automatically.
 
 Reviewed desired configuration belongs here. Cloudflare's API can provide a
