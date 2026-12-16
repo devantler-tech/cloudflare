@@ -9,13 +9,12 @@ independently held copy during an outage.
 
 ## Prepare an isolated rehearsal source
 
-Use the [review example](../../examples/recovery-rehearsal-source/rehearsal-source.tfvars.example.json)
-to propose a dedicated private Standard bucket for synthetic recovery data.
-The guarded storage plan adds only the fixture bucket to the complete
-owner configuration. Provisioning and provider charges need separate
+The rehearsal source is `platform-recovery-rehearsal`, a dedicated private
+Standard bucket for synthetic recovery data, declared in
+`deploy/r2-buckets.yaml`. Another source bucket is added as an `R2Bucket` in
+`deploy/` once Crossplane can create; its provider charges need separate
 approval. The fixture bucket uses the default R2 endpoint supported by the
 publisher, and test objects can be removed after the rehearsal.
-[Guarded bucket plan and apply](bootstrap-and-recovery.md#provision-a-reviewed-bucket-addition)
 
 Before seeding, record a byte and request cap and the current Standard
 operation usage for the account. Use a separately approved fixture writer
@@ -31,8 +30,8 @@ After the rehearsal, reconcile the seed inventory against the fixture bucket
 and approve deletion of those exact test objects. Verify that each is absent,
 the bucket is empty and the temporary credentials have expired or been
 revoked. Record the empty rehearsal bucket as a retained prerequisite for
-the next run. Keep its ownership and deletion protection under the
-declarative owner.
+the next run. Keep its ownership and deletion protection in
+`deploy/`.
 
 ## Review the scope
 

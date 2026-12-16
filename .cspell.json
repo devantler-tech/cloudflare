@@ -6,7 +6,6 @@
     "botantler",
     "CDPATH",
     "chainguard",
-    "chdir",
     "checkpointed",
     "ciphertext",
     "ciphertexts",
@@ -40,7 +39,6 @@
     "gsub",
     "icloudmailadmin",
     "iidfile",
-    "jsonencode",
     "keygen",
     "Kopia",
     "KSail",
@@ -73,10 +71,7 @@
     "SSLKEYLOGFILE",
     "startswith",
     "TARGETARCH",
-    "tflock",
     "tfstate",
-    "tftest",
-    "tfvars",
     "tmpfs",
     "todateiso",
     "tolower",
@@ -91,8 +86,7 @@
     "urlencode",
     "velero",
     "weur",
-    "xpkg",
-    "yamldecode"
+    "xpkg"
   ],
   "patterns": [
     {
@@ -112,10 +106,6 @@
     {
       "filename": ".cspell.json",
       "words": ["acdefghjklmnpqrstuvwxyz", "AQAB", "AQID", "enxy"]
-    },
-    {
-      "filename": ".terraform.lock.hcl",
-      "ignoreRegExpList": ["/h1:[0-9A-Za-z+/]{43}=/g"]
     },
     {
       "filename": "scripts/state-recovery-common.sh",
