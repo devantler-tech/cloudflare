@@ -4,23 +4,7 @@
 #
 # Crossplane keeps each bucket as below and creates it again if it is lost
 # (managementPolicies). A bucket never gets the Delete management policy, so
-# deleting one of these resources never deletes its bucket. The OpenTofu state
-# bucket only observes until it is retired (ADR 0003, decision 5).
-apiVersion: cloudflare.m.crossplane.io/v1alpha1
-kind: R2Bucket
-metadata:
-  name: cloudflare-bootstrap-state
-spec:
-  managementPolicies:
-    - Observe
-  providerConfigRef:
-    kind: ClusterProviderConfig
-    name: cloudflare
-  forProvider:
-    name: cloudflare-bootstrap-state
-    jurisdiction: default
-    storageClass: Standard
----
+# deleting one of these resources never deletes its bucket.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: R2Bucket
 metadata:

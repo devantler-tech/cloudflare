@@ -13,8 +13,7 @@ the [`platform`](https://github.com/devantler-tech/platform).
 Each release publishes `deploy/` as a signed artifact, and the platform's Flux
 applies it. Crossplane adopts each existing object, so nothing is recreated.
 Crossplane keeps each object as `deploy/` declares it and never deletes one. The
-zone and the OpenTofu state bucket, which is retired next, only observe. The
-decision and its order are recorded in
+zone only observes. The decision and its order are recorded in
 [ADR 0003](docs/adr/0003-the-repository-becomes-the-crossplane-tenant.md).
 
 The [`platform`](https://github.com/devantler-tech/platform) repository owns
@@ -33,7 +32,6 @@ from `main` after a confirmed dispatch:
 - **Cloudflare connection (read-only)** checks the CI token's read access.
 - **DNS snapshot (encrypted, read-only)** and **Bootstrap inventory (encrypted,
   read-only)** export encrypted observations of the zone and the account.
-- **Alert journal native R2 proof** checks the alert journal's R2 access.
 - **Verify portal rehearsal scopes** checks the scopes of the platform's
   restore rehearsal. **Issue portal rehearsal journal sessions** gives that
   rehearsal short-lived R2 sessions.
