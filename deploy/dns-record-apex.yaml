@@ -122,3 +122,26 @@ spec:
     ttl: 3600
     proxied: false
     comment: Apple Business identity verification
+---
+# `google_site_verification`: Google Search Console verifies the domain
+# property, so the site's search performance and indexing can be read there.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: DNSRecord
+metadata:
+  name: devantler-tech-apex-google-site-verification
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    name: devantler.tech
+    type: TXT
+    content: '"google-site-verification=RiJ1SJKHbVAXg8xc31SdwlI-JtsH2oSYyZEKXZ-8_cs"'
+    ttl: 3600
+    proxied: false
+    comment: Google Search Console domain verification
