@@ -3,8 +3,8 @@
 # deleted or overwritten until it is 30 days old. It is the only bucket with a
 # lock.
 #
-# Crossplane only observes it until a later change grants Update (ADR 0003,
-# decision 6).
+# Crossplane keeps the lock's rules exactly as below (managementPolicies), and
+# scripts/tests/test-deploy-journal-retention.sh keeps them from being weakened.
 # The lock never gets the Delete management policy: with it, deleting this
 # resource would remove every lock rule from the bucket.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
@@ -14,6 +14,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare

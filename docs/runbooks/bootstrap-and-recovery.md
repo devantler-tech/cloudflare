@@ -171,9 +171,9 @@ restore the server instead of moving the MX.
 
 The MX and SPF records are `DNSRecord`s in `deploy/dns-record-apex.yaml`, and
 the DMARC record is in the `DNSEndpoint` in `deploy/dns-endpoint.yaml`.
-external-dns applies a DMARC change. The `DNSRecord`s only observe until a later
-change grants `Update`, so until then an MX or SPF change is made in the
-dashboard and `deploy/dns-record-apex.yaml` is changed to match. After a
+external-dns applies a DMARC change, and Crossplane applies an MX or SPF change
+once the release that carries it is live. Never change these records in the
+dashboard: Crossplane sets them back to `deploy/`. After a
 change to these records, check them on 1.1.1.1 and 8.8.8.8, and after the old
 TTL send one message from the company mailbox to an outside mailbox. Its headers
 must say `spf=pass`, `dkim=pass` and `dmarc=pass`.
@@ -202,6 +202,13 @@ locally with the temporary identity. Match the receipt's run and commit to the
 verified workflow. Pass its journal and control digests as the respective scope
 inputs to the protected Platform rehearsal through standard input. Keep the
 receipt and identity out of logs and remove the temporary files after dispatch.
+
+If the journal bucket is lost, Crossplane creates the bucket and its lock again
+as two resources, so a new bucket can briefly have no lock. In that gap an
+object can be deleted or overwritten, and the lock then protects whatever is
+left. The new bucket is protected only once this workflow succeeds, because it
+reads the live bucket, lock and lifecycle back. That brings back no objects:
+record what the lost bucket held as lost before calling the journal recovered.
 
 ## Exercise public witness discovery
 

@@ -2,9 +2,10 @@
 # Zone settings of devantler.tech that differ from Cloudflare's defaults.
 # provider-cloudflare finds the zone by name, so no zone ID is written down.
 #
-# Until the provider's view of each setting is checked against this file, it
-# only observes (managementPolicies): it changes nothing. The external name is
-# the setting's ID, which an observed resource needs set by hand.
+# Crossplane keeps each setting at the value below (managementPolicies). For a
+# zone setting, Create only sets the value, because a zone always has every
+# setting. Without LateInitialize, no live value is copied into this file. The
+# external name is the setting's ID, set by hand.
 #
 # There is no API to delete or reset a zone setting: deleting one of these
 # resources leaves the setting at its last value.
@@ -17,6 +18,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -37,6 +40,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare

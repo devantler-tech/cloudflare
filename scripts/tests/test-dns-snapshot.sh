@@ -146,7 +146,7 @@ for scenario in zero-records short-page; do run_case "$scenario" 2 2; done
 for scenario in wrong-page drift-total duplicate foreign-name invalid-record-id provider-error; do run_case "$scenario" 2 3; done
 printf '%s\n' 'PASS: complete private DNS snapshots and rejected unsafe reads'
 
-# Parse the workflow with yq, as test-deploy-observe-only.sh does.
+# Parse the workflow with yq, as test-deploy-management-policies.sh does.
 workflow="$repo_root/.github/workflows/dns-snapshot.yaml"
 yq -o=json '.' "$workflow" >"$scratch/workflow.json"
 check_workflow() {

@@ -2,10 +2,10 @@
 # The account's R2 buckets, each found by its name, with its jurisdiction and
 # storage class.
 #
-# Crossplane only observes them (managementPolicies) until a later change
-# grants Update (ADR 0003, decision 6): it changes nothing. A bucket never gets
-# the Delete management policy, so deleting one of these resources never
-# deletes its bucket.
+# Crossplane keeps each bucket as below and creates it again if it is lost
+# (managementPolicies). A bucket never gets the Delete management policy, so
+# deleting one of these resources never deletes its bucket. The OpenTofu state
+# bucket only observes until it is retired (ADR 0003, decision 5).
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: R2Bucket
 metadata:
@@ -28,6 +28,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -43,6 +45,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -58,6 +62,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
@@ -76,6 +82,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare

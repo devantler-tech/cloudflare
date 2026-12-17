@@ -12,8 +12,9 @@ the [`platform`](https://github.com/devantler-tech/platform).
 
 Each release publishes `deploy/` as a signed artifact, and the platform's Flux
 applies it. Crossplane adopts each existing object, so nothing is recreated.
-For now every managed resource only observes: a later change grants it
-`Update`. The decision and its order are recorded in
+Crossplane keeps each object as `deploy/` declares it and never deletes one. The
+zone and the OpenTofu state bucket, which is retired next, only observe. The
+decision and its order are recorded in
 [ADR 0003](docs/adr/0003-the-repository-becomes-the-crossplane-tenant.md).
 
 The [`platform`](https://github.com/devantler-tech/platform) repository owns
@@ -57,8 +58,8 @@ account.
 
 You need:
 
-- `kubectl`, whose built-in Kustomize renders `deploy/` for the observe-only
-  check, and [yq](https://github.com/mikefarah/yq) v4.44 or newer (v4.12 cannot
+- `kubectl`, whose built-in Kustomize renders `deploy/` for its
+  checks, and [yq](https://github.com/mikefarah/yq) v4.44 or newer (v4.12 cannot
   parse its `to_json`);
 - [ShellCheck](https://github.com/koalaman/shellcheck#installing), `jq`, and
   [age](https://github.com/FiloSottile/age) 1.3 or later (`age` and `age-keygen` on `PATH`;
@@ -80,8 +81,8 @@ From the repository root:
 scripts/test.sh
 ```
 
-It lints the shell scripts, then runs the script tests, the observe-only check
-of `deploy/` and the recovery-package check. On success it exits 0, and its
+It lints the shell scripts, then runs the script tests, the management-policy
+and journal checks of `deploy/` and the recovery-package check. On success it exits 0, and its
 last line is:
 
 ```text

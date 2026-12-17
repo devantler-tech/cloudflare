@@ -55,8 +55,9 @@ describes how.
 Read [AGENTS.md](AGENTS.md) before changing a file in `deploy/` or a script.
 In short:
 
-- Keep every managed resource in `deploy/` Observe-only until a reviewed change
-  grants `Update`.
+- Give a managed resource in `deploy/` either `[Observe]` or `[Observe, Create,
+  Update]`; `scripts/tests/test-deploy-management-policies.sh` refuses any other
+  set.
 - Never give the zone or an R2 bucket the `Delete` management policy.
 - Never write an account or zone ID, a token scope or a private name into
   `deploy/`. A private value is a Flux variable.

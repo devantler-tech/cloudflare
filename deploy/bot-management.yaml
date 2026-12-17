@@ -13,9 +13,9 @@
 #
 # Every other bot setting is not managed and keeps its live value.
 #
-# Until the provider's view is checked against this file, it only observes
-# (managementPolicies): it changes nothing. The external name is the zone's
-# name, which an observed resource needs set by hand. There is no API to
+# Crossplane keeps these settings at the values below (managementPolicies).
+# Without LateInitialize, no live value is copied into this file. The external
+# name is the zone's name, set by hand. There is no API to
 # delete or reset the configuration: deleting this resource leaves it as it is.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: BotManagement
@@ -26,6 +26,8 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
