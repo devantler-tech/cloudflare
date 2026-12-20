@@ -124,7 +124,7 @@ jobs:
   required-checks:
     name: CI - Required Checks
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     needs: [validate, crossplane-validate, retired-repo-links, megalinter]
     permissions:
       actions: read
