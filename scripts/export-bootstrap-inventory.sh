@@ -30,22 +30,22 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=scripts/state-recovery-common.shlib
 source "$root/scripts/state-recovery-common.shlib"
 case ${CONFIRMATION:-} in
-EXPORT_BOOTSTRAP_INVENTORY)
-  state_dispatch_valid || stop
-  stage=recipient
-  [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
-    -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop
-  IFS= read -r recipient <"$RECIPIENT_FILE" || stop
-  recovery_recipient_valid "$recipient" || stop
-  cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop
-  ;;
-VERIFY_PROVIDER_TOKEN_DEFINITION)
-  proof_only=true
-  state_hosted_workflow bootstrap-inventory.yaml &&
-    [[ ${GITHUB_REF_PROTECTED:-} == true && ${GITHUB_ACTOR_ID:-} == 26203420 &&
-      ${EXPECTED_HEAD:-} == "$GITHUB_SHA" ]] || stop
-  ;;
-*) stop ;;
+  EXPORT_BOOTSTRAP_INVENTORY)
+    state_dispatch_valid || stop
+    stage=recipient
+    [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
+      -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop
+    IFS= read -r recipient <"$RECIPIENT_FILE" || stop
+    recovery_recipient_valid "$recipient" || stop
+    cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop
+    ;;
+  VERIFY_PROVIDER_TOKEN_DEFINITION)
+    proof_only=true
+    state_hosted_workflow bootstrap-inventory.yaml &&
+      [[ ${GITHUB_REF_PROTECTED:-} == true && ${GITHUB_ACTOR_ID:-} == 26203420 &&
+        ${EXPECTED_HEAD:-} == "$GITHUB_SHA" ]] || stop
+    ;;
+  *) stop ;;
 esac
 stage=credential
 [[ -n ${CLOUDFLARE_API_TOKEN:-} ]] || stop
