@@ -1,0 +1,28 @@
+---
+name: Verify recovery rehearsal identity
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'devantler-tech/cloudflare' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.sender.type == 'User' && github.event.sender.id == 26203420
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify the R2 session issuer
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: bash scripts/verify-recovery-rehearsal-identity.sh
