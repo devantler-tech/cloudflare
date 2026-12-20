@@ -1,0 +1,55 @@
+# shellcheck shell=bash
+# shellcheck source=scripts/portal-rehearsal-session-common.shlib
+source "$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/portal-rehearsal-session-common.shlib"
+
+readonly stage_platform_repo=devantler-tech/platform
+readonly stage_platform_repo_id=494599576
+readonly stage_platform_workflow=.github/workflows/rehearse-stage-rebuild.yaml
+readonly stage_issuer_workflow=.github/workflows/issue-stage-recovery-session.yaml
+
+stage_issuer_dispatch_valid() {
+  [[ ${GITHUB_EVENT_NAME:-} == workflow_dispatch && ${GITHUB_REPOSITORY:-} == devantler-tech/cloudflare &&
+    ${GITHUB_REF:-} == refs/heads/main && ${GITHUB_REF_PROTECTED:-} == true &&
+    ${GITHUB_WORKFLOW_REF:-} == "devantler-tech/cloudflare/$stage_issuer_workflow@refs/heads/main" &&
+    ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_RUN_ATTEMPT:-} == 1 &&
+    ${GITHUB_RUN_ID:-} =~ ^[1-9][0-9]{6,15}$ && ${GITHUB_SHA:-} =~ ^[a-f0-9]{40}$ &&
+    ${PLATFORM_RUN:-} =~ ^[1-9][0-9]{6,15}$ ]] || return 1
+  case "${GITHUB_ACTOR:-}:${GITHUB_ACTOR_ID:-}" in
+    'botantler-1[bot]:185060876' | 'botantler-2[bot]:296234498') ;;
+    *) return 1 ;;
+  esac
+  [[ -f ${GITHUB_EVENT_PATH:-} && ! -L $GITHUB_EVENT_PATH && $(wc -c <"$GITHUB_EVENT_PATH") -le 1048576 ]] &&
+    state_unique_json "$GITHUB_EVENT_PATH" &&
+    jq -e --arg login "$GITHUB_ACTOR" --arg actor "$GITHUB_ACTOR_ID" --arg run "$PLATFORM_RUN" '
+      .sender.login == $login and (.sender.id|tostring) == $actor and .sender.type == "Bot" and
+      .repository.full_name == "devantler-tech/cloudflare" and .inputs.platform_run == $run
+    ' "$GITHUB_EVENT_PATH" >/dev/null 2>&1
+}
+
+stage_platform_head() {
+  local file=$1 run=$2 workflow=$3
+  state_unique_json "$file" &&
+    jq -er --arg run "$run" --arg workflow "$workflow" --arg path "$stage_platform_workflow" \
+      --arg repo "$stage_platform_repo" --argjson repo_id "$stage_platform_repo_id" '
+      select((.id|tostring) == $run and .repository.full_name == $repo and .repository.id == $repo_id and
+        .head_repository.full_name == $repo and .head_repository.id == $repo_id and .head_branch == "main" and
+        .path == $path and (.workflow_id|tostring) == $workflow and .event == "workflow_dispatch" and .run_attempt == 1 and
+        .actor.login == "devantler" and .actor.id == 26203420 and .actor.type == "User" and .status == "in_progress") |
+      .head_sha | select(type == "string" and test("\\A[a-f0-9]{40}\\z"))
+    ' "$file" 2>/dev/null
+}
+
+stage_authorization_valid() {
+  local file=$1 platform_run=$2 platform_head=$3 issuer_run=$4
+  [[ -f $file && ! -L $file && $(wc -c <"$file") -le 4096 ]] &&
+    state_unique_json "$file" &&
+    jq -e --arg run "$platform_run" --arg sha "$platform_head" --arg issuer "$issuer_run" '
+      def epoch: select(type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\\z")) | fromdateiso8601;
+      keys == ["createdAt","issuerRun","kind","phase","platformHead","platformRun","recipient","schemaVersion"] and
+      .schemaVersion == 1 and .kind == "stage-recovery-authorization" and
+      .platformRun == $run and .platformHead == $sha and .issuerRun == $issuer and
+      (.phase == "probe" or .phase == "seed" or .phase == "restore") and
+      (.recipient|type == "string" and test("\\Aage1[a-z0-9]{58}\\z")) and
+      ((.createdAt|epoch) as $created | now as $now | $created <= $now and $now - $created <= 300)
+    ' "$file" >/dev/null 2>&1
+}
