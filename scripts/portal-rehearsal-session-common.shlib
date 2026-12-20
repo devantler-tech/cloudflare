@@ -105,6 +105,20 @@ rehearsal_platform_head() {
     ' "$file" 2>/dev/null
 }
 
+rehearsal_authorization_artifact() {
+  local file=$1 name=$2 head=$3 run=$4 repo=$5
+  jq -er --arg name "$name" --arg head "$head" --arg run "$run" --argjson repo "$repo" '
+    select(.total_count == 1 and (.artifacts|length) == 1) |
+    .artifacts[0] | select(.name==$name and .expired==false and
+      (.size_in_bytes|type=="number" and floor==. and .>0 and .<=32768) and
+      (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$head and
+      .workflow_run.repository_id==$repo and .workflow_run.head_repository_id==$repo and
+      (.id|tostring|test("\\A[1-9][0-9]{6,15}\\z")) and
+      (.digest|type=="string" and test("\\Asha256:[a-f0-9]{64}\\z"))) |
+    [(.id|tostring),(.digest|ltrimstr("sha256:"))] | @tsv
+  ' "$file" 2>/dev/null
+}
+
 rehearsal_authorization() {
   local file=$1 platform_run=$2 platform_head=$3 issuer_run=$4 recipient
   [[ -f $file && ! -L $file && $(wc -c <"$file") -le 4096 ]] &&
