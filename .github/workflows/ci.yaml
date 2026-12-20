@@ -25,7 +25,7 @@ jobs:
 
   validate:
     name: Validate
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,10 +40,18 @@ jobs:
 
       - name: Install the pinned encryption tool for native snapshot tests
         run: |
-          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/age.tar.gz" https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
-          printf '%s  %s\n' cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 "$RUNNER_TEMP/age.tar.gz" | sha256sum --check --status
+          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/age.tar.gz" https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-arm64.tar.gz
+          printf '%s  %s\n' 6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4 "$RUNNER_TEMP/age.tar.gz" | sha256sum --check --status
           tar -xzf "$RUNNER_TEMP/age.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
+
+      # Match the ShellCheck version on the previous Ubuntu 26.04 runner.
+      - name: Install ShellCheck
+        run: |
+          curl --disable --fail --silent --show-error --proto '=https' --location --max-redirs 3 --connect-timeout 10 --max-time 60 --output "$RUNNER_TEMP/shellcheck.tar.gz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.aarch64.tar.gz
+          printf '%s  %s\n' 68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc "$RUNNER_TEMP/shellcheck.tar.gz" | sha256sum --check --status
+          tar -xzf "$RUNNER_TEMP/shellcheck.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/shellcheck-v0.11.0" >> "$GITHUB_PATH"
 
       # The runner image provides kubectl and Go yq, which the
       # management-policy test and the workflow and policy tests use.
@@ -68,7 +76,7 @@ jobs:
   # fails on a kind no schema covers.
   crossplane-validate:
     name: Validate (Crossplane manifests)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     permissions:
       contents: read
@@ -78,8 +86,8 @@ jobs:
       # at the version the Platform runs (its crossplane HelmRelease). The provider
       # version is not pinned here: the validator reads it from the Platform's Provider
       # manifest.
-      CROSSPLANE_CLI_URL: https://cli.crossplane.io/stable/v2.5.0/bin/linux_amd64/crossplane
-      CROSSPLANE_CLI_SHA256: 065dd6b40c9ea5fc71e49900d5c924cc0bec7f58375922ddbde6b402f292347e
+      CROSSPLANE_CLI_URL: https://cli.crossplane.io/stable/v2.5.0/bin/linux_arm64/crossplane
+      CROSSPLANE_CLI_SHA256: 2ae3bfe43206e47454c2634dace1427bd35794f616619e8f34ce23ce5b811dfd
       CROSSPLANE_IMAGE: xpkg.crossplane.io/crossplane/crossplane:v2.4.3
     steps:
       - name: 🔒 Harden runner
