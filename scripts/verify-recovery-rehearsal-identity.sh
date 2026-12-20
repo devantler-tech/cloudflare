@@ -49,14 +49,19 @@ if ! rehearsal_provider_request "$token" POST "$account_api/r2/temp-access-crede
   fi
   fail 'session request unavailable'
 fi
-unset token
 backend_session "$scratch/session.json" || fail 'session response format'
-jq -e --arg parent "$parent" '.result.accessKeyId != $parent' "$scratch/session.json" >/dev/null || fail 'session reused the parent key ID'
+# Cloudflare can reuse the parent access key ID. Compare the secret, which
+# Cloudflare derives from the API token for the parent's S3 credential.
+parent_secret=$(printf '%s' "$token" | shasum -a 256) || fail 'parent secret verification'
+unset token
+session_secret=$(jq -er '.result.secretAccessKey' "$scratch/session.json")
+[[ $session_secret != "${parent_secret%% *}" ]] || fail 'session reused the parent secret'
+unset parent_secret
 
 # Exercise the scoped session with a list under its run-owned prefix.
 count=$(
   AWS_ACCESS_KEY_ID=$(jq -r '.result.accessKeyId' "$scratch/session.json") \
-  AWS_SECRET_ACCESS_KEY=$(jq -r '.result.secretAccessKey' "$scratch/session.json") \
+  AWS_SECRET_ACCESS_KEY=$session_secret \
   AWS_SESSION_TOKEN=$(jq -r '.result.sessionToken' "$scratch/session.json") \
   AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true \
   AWS_MAX_ATTEMPTS=2 aws --no-cli-pager --region auto --cli-connect-timeout 5 --cli-read-timeout 10 \
