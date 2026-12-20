@@ -122,6 +122,19 @@ within a valid conditions object. A present prefix must be a string; explicit
 nulls and malformed or missing conditions objects remain refusals. Omission is
 an observation, never a generated empty prefix or desired rule change.
 
+### Verify the provider token definition
+
+An authorized operator or agent can dispatch **Bootstrap inventory** from
+protected main with `VERIFY_PROVIDER_TOKEN_DEFINITION` and the signed commit
+in `expected_head`. This uses the workflow's existing read credential to find
+one visible active `provider-cloudflare` token and read its definition by ID.
+The workflow emits only a result and, on refusal, a bounded stage. It skips
+inventory exports and creates no artifact.
+
+Use `READABLE` as evidence that the credential can retrieve the definition.
+Visibility remains limited to what Cloudflare returns to this credential.
+Custody and adoption each need verification through the reviewed GitOps path.
+
 ## Company Email records
 
 The company's mail for `devantler.tech` is delivered to the platform's own mail

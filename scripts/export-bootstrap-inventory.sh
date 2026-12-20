@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 umask 077
-scratch='' output_created=false stage=dispatch failure=validation http_status=none
+scratch='' output_created=false proof_only=false stage=dispatch failure=validation http_status=none
 # Remove private scratch and refuse partial exports while reporting safe diagnostics.
 cleanup() {
   local rc=$?
@@ -13,7 +13,11 @@ cleanup() {
       rm -f "$OUTPUT_DIR/dns-snapshot.json.age" "$OUTPUT_DIR/bootstrap-inventory.json.age"
       rmdir "$OUTPUT_DIR" 2>/dev/null || true
     fi
-    printf '%s\n' 'BOOTSTRAP_INVENTORY=UNVERIFIED' 'MIGRATION_READINESS=UNVERIFIED' >&2
+    if "$proof_only"; then
+      printf '%s\n' 'CLOUDFLARE_PROVIDER_TOKEN_DEFINITION=UNVERIFIED' >&2
+    else
+      printf '%s\n' 'BOOTSTRAP_INVENTORY=UNVERIFIED' 'MIGRATION_READINESS=UNVERIFIED' >&2
+    fi
     printf 'INVENTORY_STAGE=%s\n' "$stage" >&2
     printf 'INVENTORY_FAILURE=%s\n' "$failure" >&2
     printf 'INVENTORY_HTTP_STATUS=%s\n' "$http_status" >&2
@@ -25,27 +29,40 @@ stop() { exit 2; }
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=scripts/state-recovery-common.shlib
 source "$root/scripts/state-recovery-common.shlib"
-state_dispatch_valid && [[ ${CONFIRMATION:-} == EXPORT_BOOTSTRAP_INVENTORY ]] || stop
-stage=recipient
-[[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
-  -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop
-IFS= read -r recipient <"$RECIPIENT_FILE" || stop
-recovery_recipient_valid "$recipient" || stop
-cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop
+case ${CONFIRMATION:-} in
+EXPORT_BOOTSTRAP_INVENTORY)
+  state_dispatch_valid || stop
+  stage=recipient
+  [[ -n ${OUTPUT_DIR:-} && $OUTPUT_DIR == /* && ! -e $OUTPUT_DIR && ! -L $OUTPUT_DIR &&
+    -f ${RECIPIENT_FILE:-} && ! -L $RECIPIENT_FILE ]] || stop
+  IFS= read -r recipient <"$RECIPIENT_FILE" || stop
+  recovery_recipient_valid "$recipient" || stop
+  cmp -s "$RECIPIENT_FILE" <(printf '%s\n' "$recipient") || stop
+  ;;
+VERIFY_PROVIDER_TOKEN_DEFINITION)
+  proof_only=true
+  state_hosted_workflow bootstrap-inventory.yaml &&
+    [[ ${GITHUB_REF_PROTECTED:-} == true && ${GITHUB_ACTOR_ID:-} == 26203420 &&
+      ${EXPECTED_HEAD:-} == "$GITHUB_SHA" ]] || stop
+  ;;
+*) stop ;;
+esac
 stage=credential
 [[ -n ${CLOUDFLARE_API_TOKEN:-} ]] || stop
 provider_token=$CLOUDFLARE_API_TOKEN
 unset CLOUDFLARE_API_TOKEN
 [[ ${#provider_token} -ge 20 && ${#provider_token} -le 512 && $provider_token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop
-for tool in jq curl age shasum; do command -v "$tool" >/dev/null 2>&1 || stop; done
+for tool in jq curl; do command -v "$tool" >/dev/null 2>&1 || stop; done
 scratch=$(mktemp -d)
-printf 'recipient validation\n' | age -r "$recipient" -o "$scratch/probe.age" 2>/dev/null || stop
+if ! "$proof_only"; then
+  for tool in age shasum; do command -v "$tool" >/dev/null 2>&1 || stop; done
+  printf 'recipient validation\n' | age -r "$recipient" -o "$scratch/probe.age" 2>/dev/null || stop
 
-# Reuse the reviewed complete DNS exporter; its result stays private until all
-# remaining reads succeed. It retains its own source and account bindings.
-stage='dns-export'
-CONFIRMATION=EXPORT_ENCRYPTED_DNS CLOUDFLARE_API_TOKEN="$provider_token" \
-  OUTPUT_DIR="$scratch/dns" bash "$root/scripts/export-dns-snapshot.sh" >"$scratch/dns.log" 2>&1 || stop
+  # Reuse the reviewed complete DNS exporter and its own source and account bindings.
+  stage='dns-export'
+  CONFIRMATION=EXPORT_ENCRYPTED_DNS CLOUDFLARE_API_TOKEN="$provider_token" \
+    OUTPUT_DIR="$scratch/dns" bash "$root/scripts/export-dns-snapshot.sh" >"$scratch/dns.log" 2>&1 || stop
+fi
 
 # Fixed provider origin, GET only, no redirects/proxies/retries or credential argv.
 read_cloudflare() {
@@ -72,8 +89,7 @@ read_cloudflare() {
   jq -s -e 'length == 1 and (.[0]|type == "object" and .success == true and
     (.errors == null or .errors == []))' "$scratch/http-response" >/dev/null 2>&1 || return 1
   failure='provider-duplicate-json'
-  jq --stream -s -e '[.[]|select(length == 2)|.[0]] as $paths |
-    ($paths|length) == ($paths|unique|length)' "$scratch/http-response" >/dev/null 2>&1 || return 1
+  state_unique_json "$scratch/http-response" || return 1
   failure=validation
   cat "$scratch/http-response"
 }
@@ -123,6 +139,33 @@ jq -s '[.[].result[]]' "$scratch"/token-*.json >"$scratch/tokens.json" 2>/dev/nu
 jq -e --arg id "$token_id" --argjson total "$total" 'length == $total and
   ([.[].id]|unique|length) == $total and ([.[]|select(.id == $id)]|length) == 1
 ' "$scratch/tokens.json" >/dev/null 2>&1 || stop
+
+if "$proof_only"; then
+  stage='provider-token-visibility'
+  provider_id=$(jq -er '
+    [.[]|select(.name=="provider-cloudflare")] |
+    select(length==1 and .[0].status=="active") | .[0].id
+  ' "$scratch/tokens.json" 2>/dev/null) || stop
+  stage='provider-token-definition'
+  read_cloudflare "$base/tokens/$provider_id" >"$scratch/provider-token.json" || stop
+  jq -e --arg id "$provider_id" '
+    def timestamp:
+      . == null or (type == "string" and test("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})\\z"));
+    def addresses: . == null or (type == "array" and all(.[]; type == "string" and length > 0));
+    .result | .id==$id and .name=="provider-cloudflare" and .status=="active" and
+    (.policies|type=="array" and length>0) and
+    all(.policies[];
+      (.effect=="allow" or .effect=="deny") and (.resources|type=="object" and length>0) and
+      (.permission_groups|type=="array" and length>0 and
+        all(.[]; .id|type=="string" and test("\\A[a-f0-9]{32}\\z")))) and
+    (.not_before|timestamp) and (.expires_on|timestamp) and
+    (.condition|.==null or (type=="object" and (keys - ["request_ip"] | length==0) and
+      (.request_ip|.==null or (type=="object" and (keys - ["in","not_in"] | length==0) and
+        (.in|addresses) and (.not_in|addresses)))))
+  ' "$scratch/provider-token.json" >/dev/null 2>&1 || stop
+  printf '%s\n' 'CLOUDFLARE_PROVIDER_TOKEN_DEFINITION=READABLE'
+  exit 0
+fi
 
 mkdir "$scratch/buckets"
 for jurisdiction in default eu us; do

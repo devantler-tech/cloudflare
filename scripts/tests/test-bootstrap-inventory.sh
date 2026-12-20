@@ -11,6 +11,7 @@ actual_age=$(command -v age)
 cat >"$scratch/bin/age" <<'AGE'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ $FIXTURE_CASE != proof-* ]]
 if [[ $FIXTURE_CASE == encryption-failed && " $* " == *'/inventory.age '* ]]; then
   exit 1
 fi
@@ -48,8 +49,39 @@ case "${curl_args[url]}" in
   'https://api.cloudflare.com/client/v4/accounts/22222222222222222222222222222222/tokens/44444444444444444444444444444444')
     [[ $FIXTURE_CASE != policy-denied ]] || exit 22
     jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:{id:(if $scenario=="token-mismatch" then "55555555555555555555555555555555" else "44444444444444444444444444444444" end),name:"PRIVATE_FIXTURE_TOKEN",status:"active",policies:[{id:"55555555555555555555555555555555",effect:"allow",permission_groups:[{id:"66666666666666666666666666666666",name:"PRIVATE_FIXTURE_PERMISSION"}],resources:{"com.cloudflare.api.account.*":"*"}}]}}' ;;
+  'https://api.cloudflare.com/client/v4/accounts/22222222222222222222222222222222/tokens/88888888888888888888888888888888')
+    if [[ $FIXTURE_CASE == proof-denied ]]; then
+      printf '%s\n' '{"success":false,"errors":[{"message":"PRIVATE_FIXTURE_DENIED"}]}'
+      printf '403' >&3
+      exit 22
+    fi
+    jq -n --arg scenario "$FIXTURE_CASE" '
+      {success:true,result:{id:"88888888888888888888888888888888",
+        name:(if $scenario=="proof-wrong-name" then "PRIVATE_FIXTURE_WRONG_NAME" else "provider-cloudflare" end),
+        status:"active",policies:[{effect:"allow",
+          permission_groups:[{id:"99999999999999999999999999999999",name:"PRIVATE_FIXTURE_PERMISSION"}],
+          resources:{"PRIVATE_FIXTURE_SCOPE":"*"}}],
+        condition:{request_ip:{in:["192.0.2.0/24"]}},expires_on:"2027-01-01T12:00:00Z"}} |
+      if $scenario=="proof-missing-policies" then del(.result.policies)
+      elif $scenario=="proof-bad-condition" then .result.condition.request_ip.in="PRIVATE_FIXTURE_BAD_IP"
+      elif $scenario=="proof-unknown-condition" then .result.condition.other="PRIVATE_FIXTURE_UNKNOWN_CONDITION"
+      elif $scenario=="proof-bad-date" then .result.expires_on="PRIVATE_FIXTURE_BAD_DATE"
+      else . end'
+    ;;
   'https://api.cloudflare.com/client/v4/accounts/22222222222222222222222222222222/tokens?per_page=50&page=1&include_expired=true')
-    jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:([{id:"44444444444444444444444444444444",name:"PRIVATE_FIXTURE_TOKEN",status:"active"}]+(if $scenario=="multi-page" or $scenario=="token-drift-total" then [range(1;50)|{id:(("00000000000000000000000000000000"+(.|tostring))[-32:]),name:"PRIVATE_FIXTURE_TOKEN",status:"active"}] elif $scenario=="token-duplicate" then [{id:"44444444444444444444444444444444",name:"PRIVATE_FIXTURE_TOKEN",status:"active"}] else [] end)),result_info:{page:1,per_page:50,count:(if $scenario=="multi-page" or $scenario=="token-drift-total" then 50 elif $scenario=="token-duplicate" then 2 else 1 end),total_count:(if $scenario=="multi-page" or $scenario=="token-drift-total" then 51 elif $scenario=="token-short-page" or $scenario=="token-duplicate" then 2 else 1 end)}}' ;;
+    if [[ $FIXTURE_CASE == proof-* ]]; then
+      jq -n --arg scenario "$FIXTURE_CASE" '
+        ([{id:"44444444444444444444444444444444",name:"PRIVATE_FIXTURE_TOKEN",status:"active"}]
+        + (if $scenario=="proof-invisible" then [] else
+            [{id:"88888888888888888888888888888888",name:"provider-cloudflare",
+              status:(if $scenario=="proof-disabled" then "disabled" else "active" end)}] end)
+        + (if $scenario=="proof-ambiguous" then
+            [{id:"99999999999999999999999999999999",name:"provider-cloudflare",status:"disabled"}] else [] end)) as $result |
+        {success:true,result:$result,result_info:{page:1,per_page:50,count:($result|length),total_count:($result|length)}}'
+    else
+      jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:([{id:"44444444444444444444444444444444",name:"PRIVATE_FIXTURE_TOKEN",status:"active"}]+(if $scenario=="multi-page" or $scenario=="token-drift-total" then [range(1;50)|{id:(("00000000000000000000000000000000"+(.|tostring))[-32:]),name:"PRIVATE_FIXTURE_TOKEN",status:"active"}] elif $scenario=="token-duplicate" then [{id:"44444444444444444444444444444444",name:"PRIVATE_FIXTURE_TOKEN",status:"active"}] else [] end)),result_info:{page:1,per_page:50,count:(if $scenario=="multi-page" or $scenario=="token-drift-total" then 50 elif $scenario=="token-duplicate" then 2 else 1 end),total_count:(if $scenario=="multi-page" or $scenario=="token-drift-total" then 51 elif $scenario=="token-short-page" or $scenario=="token-duplicate" then 2 else 1 end)}}'
+    fi
+    ;;
   'https://api.cloudflare.com/client/v4/accounts/22222222222222222222222222222222/tokens?per_page=50&page=2&include_expired=true')
     jq -n --arg scenario "$FIXTURE_CASE" '{success:true,result:[{id:"77777777777777777777777777777777",name:"PRIVATE_FIXTURE_LAST_TOKEN",status:"disabled"}],result_info:{page:2,per_page:50,count:1,total_count:(if $scenario=="token-drift-total" then 52 else 51 end)}}' ;;
   'https://api.cloudflare.com/client/v4/accounts/22222222222222222222222222222222/r2/buckets?per_page=1000')
@@ -261,6 +293,57 @@ run_case() {
     wrong-ref | wrong-actor | rerun | disabled | extra-recipient | existing-output | absent-token | invalid-token) [[ ! -s "$case_dir/calls" ]] ;;
   esac
 }
+
+run_proof() {
+  local scenario=$1 expected=$2 expected_stage=${3:-} rc=0 actor=26203420 protected=true
+  local head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  local expected_head=$head case_dir="$scratch/$scenario"
+  mkdir "$case_dir"
+  : >"$case_dir/calls"
+  case $scenario in
+    proof-wrong-actor) actor=123 ;;
+    proof-unprotected) protected=false ;;
+    proof-stale-head) expected_head=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ;;
+  esac
+  env PATH="$scratch/bin:$PATH" FIXTURE_DIR="$case_dir" FIXTURE_CASE="$scenario" FIXTURE_AGE="$actual_age" \
+    GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REPOSITORY=devantler-tech/cloudflare GITHUB_ACTOR=devantler \
+    GITHUB_ACTOR_ID="$actor" GITHUB_REF=refs/heads/main GITHUB_REF_PROTECTED="$protected" \
+    GITHUB_SHA="$head" EXPECTED_HEAD="$expected_head" GITHUB_RUN_ATTEMPT=1 RUNNER_ENVIRONMENT=github-hosted \
+    GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/bootstrap-inventory.yaml@refs/heads/main \
+    CONFIRMATION=VERIFY_PROVIDER_TOKEN_DEFINITION CLOUDFLARE_API_TOKEN=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
+    RECIPIENT_FILE="$case_dir/absent-recipient" OUTPUT_DIR="$case_dir/out" \
+    bash "$repo_root/scripts/export-bootstrap-inventory.sh" >"$case_dir/log" 2>&1 || rc=$?
+  [[ $rc == "$expected" && ! -e "$case_dir/out" ]] || {
+    printf 'FAIL %s: unexpected exit or artifact (%s)\n' "$scenario" "$rc"
+    grep -Ex 'INVENTORY_(STAGE|FAILURE)=[a-z-]+|INVENTORY_HTTP_STATUS=([1-5][0-9]{2}|none)' "$case_dir/log" || true
+    exit 1
+  }
+  if grep -Eq 'AAAAAAAAAAAA|111111111111|222222222222|888888888888|PRIVATE_FIXTURE_|192\.0\.2\.|Authorization:' "$case_dir/log"; then
+    printf 'FAIL %s: private log material\n' "$scenario"
+    exit 1
+  fi
+  if grep -Eq '/dns_records|/r2/buckets' "$case_dir/calls"; then
+    printf 'FAIL %s: proof read outside account token scope\n' "$scenario"
+    exit 1
+  fi
+  if [[ $expected == 0 ]]; then
+    [[ $(cat "$case_dir/log") == CLOUDFLARE_PROVIDER_TOKEN_DEFINITION=READABLE ]]
+    grep -q '/tokens/88888888888888888888888888888888$' "$case_dir/calls"
+  else
+    grep -qx 'CLOUDFLARE_PROVIDER_TOKEN_DEFINITION=UNVERIFIED' "$case_dir/log"
+    grep -qx "INVENTORY_STAGE=$expected_stage" "$case_dir/log"
+  fi
+  if [[ $expected_stage == dispatch ]]; then
+    [[ ! -s "$case_dir/calls" ]]
+  fi
+}
+run_proof proof-readable 0
+for scenario in proof-invisible proof-disabled proof-ambiguous; do run_proof "$scenario" 2 provider-token-visibility; done
+for scenario in proof-denied proof-wrong-name proof-missing-policies proof-bad-condition proof-unknown-condition proof-bad-date; do
+  run_proof "$scenario" 2 provider-token-definition
+done
+for scenario in proof-wrong-actor proof-unprotected proof-stale-head; do run_proof "$scenario" 2 dispatch; done
+
 run_case valid 0
 run_case lifecycle-absent-rules 0
 run_case lifecycle-missing-prefix 0
