@@ -22,13 +22,16 @@ rehearsal_provider_configuration_valid() {
 }
 
 rehearsal_provider_request() {
-  local token=$1 method=$2 url=$3 file=$4 body=${5:-} jurisdiction=${6:-}
+  local token=$1 method=$2 url=$3 file=$4 body=${5:-} jurisdiction=${6:-} status=${7:-/dev/null}
   local -a arguments=(--request "$method" --url "$url")
+  local -a failure=(--fail)
   if [[ -n $body ]]; then arguments+=(--header 'Content-Type: application/json' --data-binary "@$body"); fi
   if [[ -n $jurisdiction ]]; then arguments+=(--header 'cf-r2-jurisdiction: eu'); fi
+  if [[ $status != /dev/null ]]; then failure=(--fail-with-body --write-out '%{http_code}\n'); fi
   printf 'header = "Authorization: Bearer %s"\n' "$token" |
-    curl --disable --config - --fail --silent --proto '=https' --noproxy '*' --max-redirs 0 \
-      --connect-timeout 5 --max-time 15 --max-filesize 32768 --output "$file" "${arguments[@]}" 2>/dev/null &&
+    curl --disable --config - "${failure[@]}" --silent --proto '=https' --noproxy '*' --max-redirs 0 \
+      --connect-timeout 5 --max-time 15 --max-filesize 32768 --output "$file" \
+      "${arguments[@]}" >"$status" 2>/dev/null &&
     state_unique_json "$file" &&
     jq -e '.success==true and (.errors==null or .errors==[])' "$file" >/dev/null 2>&1
 }
