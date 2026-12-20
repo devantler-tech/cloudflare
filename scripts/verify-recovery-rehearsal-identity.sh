@@ -36,11 +36,22 @@ parent=$(jq -er '.result | select(.status == "active") | .id | select(test("^[a-
 jq -n --arg parent "$parent" --arg bucket "$bucket" --arg prefix "$prefix" '
   {parentAccessKeyId:$parent,bucket:$bucket,prefixes:[$prefix],ttlSeconds:180,permission:"object-read-write"}
 ' >"$scratch/request.json"
-rehearsal_provider_request "$token" POST "$account_api/r2/temp-access-credentials" \
-  "$scratch/session.json" "$scratch/request.json" || fail session
+if ! rehearsal_provider_request "$token" POST "$account_api/r2/temp-access-credentials" \
+  "$scratch/session.json" "$scratch/request.json" '' "$scratch/http-status"; then
+  IFS= read -r status <"$scratch/http-status" || status=
+  if [[ $status =~ ^[1-5][0-9]{2}$ ]]; then
+    code=$(jq -er '.errors[0].code | select(type == "number") | tostring | select(test("^[1-9][0-9]{2,5}$"))' \
+      "$scratch/session.json" 2>/dev/null) || code=
+    if [[ -n $code ]]; then
+      fail "session request HTTP $status, Cloudflare code $code"
+    fi
+    fail "session request HTTP $status"
+  fi
+  fail 'session request unavailable'
+fi
 unset token
-backend_session "$scratch/session.json" || fail session
-jq -e --arg parent "$parent" '.result.accessKeyId != $parent' "$scratch/session.json" >/dev/null || fail session
+backend_session "$scratch/session.json" || fail 'session response format'
+jq -e --arg parent "$parent" '.result.accessKeyId != $parent' "$scratch/session.json" >/dev/null || fail 'session reused the parent key ID'
 
 # Exercise the scoped session with a list under its run-owned prefix.
 count=$(
