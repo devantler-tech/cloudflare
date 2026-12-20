@@ -50,12 +50,7 @@ for ((attempt = 0; attempt < 18; attempt++)); do
   sleep 5
 done
 [[ $count == 1 ]] || fail artifacts
-artifact_id=$(jq -er --arg name "$name" --arg head "$head" --arg run "$PLATFORM_RUN" --argjson repo "$stage_platform_repo_id" '
-  .artifacts[0] | select(.name == $name and .expired == false and
-    (.size_in_bytes|type == "number" and floor == . and . > 0 and . <= 32768) and
-    (.workflow_run.id|tostring) == $run and .workflow_run.head_sha == $head and
-    .workflow_run.repository_id == $repo and .workflow_run.head_repository_id == $repo and
-    (.digest|type == "string" and test("\\Asha256:[a-f0-9]{64}\\z"))) |
-  .id | tostring | select(test("\\A[1-9][0-9]{6,15}\\z"))
-' "$scratch/artifacts.json") || fail artifact-metadata
+artifact=$(rehearsal_authorization_artifact "$scratch/artifacts.json" "$name" "$head" \
+  "$PLATFORM_RUN" "$stage_platform_repo_id") || fail artifact-metadata
+artifact_id=${artifact%%$'\t'*}
 printf 'artifact-id=%s\nplatform-head=%s\n' "$artifact_id" "$head" >>"$GITHUB_OUTPUT"

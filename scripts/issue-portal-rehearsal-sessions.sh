@@ -65,16 +65,8 @@ if [[ $mode == admit ]]; then
     sleep 5
   done
   [[ $count == 1 ]] || fail artifact-count
-  artifact=$(jq -er --arg name "$request_name" --arg head "$platform_head" \
-    --arg run "$PLATFORM_RUN" --argjson repo "$rehearsal_platform_repo_id" '
-      .artifacts[0] | select(.name==$name and .expired==false and
-        (.size_in_bytes|type=="number" and floor==. and .>0 and .<=32768) and
-        (.workflow_run.id|tostring)==$run and .workflow_run.head_sha==$head and
-        .workflow_run.repository_id==$repo and .workflow_run.head_repository_id==$repo and
-        (.id|tostring|test("\\A[1-9][0-9]{6,15}\\z")) and
-        (.digest|type=="string" and test("\\Asha256:[a-f0-9]{64}\\z")))
-      | [(.id|tostring),(.digest|ltrimstr("sha256:"))] | @tsv
-    ' "$scratch/artifacts.json" 2>/dev/null) || fail artifact-metadata
+  artifact=$(rehearsal_authorization_artifact "$scratch/artifacts.json" "$request_name" "$platform_head" \
+    "$PLATFORM_RUN" "$rehearsal_platform_repo_id") || fail artifact-metadata
   IFS=$'\t' read -r artifact_id archive_sha <<<"$artifact"
 
   # GitHub requires an authenticated download request. Its signed storage
