@@ -5,6 +5,11 @@
 # agreement's promise: the backup copies of a removed project are gone at the
 # latest 30 days after its deletion (devantler-tech/platform#7926).
 #
+# The rule goes by age, so it also covers projects that are still running. A hosted
+# database therefore keeps a recovery window of at most 21 days: its oldest needed
+# backup is then about a week away from deletion, and Platform reports a missed
+# daily backup the next morning. Keep that order when changing either number.
+#
 # Every other database's backups are in cnpg/, which no rule here deletes. The
 # list is the bucket's whole configuration: a rule that is not listed is removed.
 # scripts/tests/test-deploy-backup-expiry.sh keeps deletion inside that folder.
