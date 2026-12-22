@@ -1,0 +1,22 @@
+---
+# The expiry rules of the bucket that holds the platform's database backups,
+# read only: Crossplane lists the live rule IDs in this resource's status and
+# changes nothing (managementPolicies). The bucket holds every database's
+# backups and a managed configuration replaces all of its rules, so the live
+# rules are read here before any rule is added (devantler-tech/platform#7926).
+#
+# `rules` is required and is not applied while the resource only observes.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2BucketLifecycle
+metadata:
+  name: platform-backups
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    bucketName: platform-backups
+    jurisdiction: default
+    rules: []

@@ -15,3 +15,4 @@ resources:
   - dns-record-apex.yaml
   - r2-buckets.yaml
   - r2-bucket-locks.yaml
+  - r2-bucket-lifecycles.yaml
