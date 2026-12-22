@@ -20,6 +20,7 @@ bash scripts/tests/test-recovery-package.sh
 bash scripts/tests/test-recovery-package.sh pq
 bash scripts/tests/test-deploy-management-policies.sh
 bash scripts/tests/test-deploy-journal-retention.sh
+bash scripts/tests/test-deploy-backup-expiry.sh
 bash scripts/tests/test-substitute-flux-variables.sh
 bash scripts/tests/test-r2-session.sh
 GOWORK=off GOFLAGS='' GOTOOLCHAIN=local go test -count=1 ./scripts/r2-source-lease-sign

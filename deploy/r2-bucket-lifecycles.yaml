@@ -1,11 +1,18 @@
 ---
-# The expiry rules of the bucket that holds the platform's database backups,
-# read only: Crossplane lists the live rule IDs in this resource's status and
-# changes nothing (managementPolicies). The bucket holds every database's
-# backups and a managed configuration replaces all of its rules, so the live
-# rules are read here before any rule is added (devantler-tech/platform#7926).
+# The expiry rules of the bucket that holds the platform's database backups.
+# A hosted project's backups go to hosted-projects/<project>, and the bucket
+# deletes each object there 29 days after it was written. That keeps the hosting
+# agreement's promise: the backup copies of a removed project are gone at the
+# latest 30 days after its deletion (devantler-tech/platform#7926).
 #
-# `rules` is required and is not applied while the resource only observes.
+# The rule goes by age, so it also covers projects that are still running. A hosted
+# database therefore keeps a recovery window of at most 21 days: its oldest needed
+# backup is then about a week away from deletion, and Platform reports a missed
+# daily backup the next morning. Keep that order when changing either number.
+#
+# Every other database's backups are in cnpg/, which no rule here deletes. The
+# list is the bucket's whole configuration: a rule that is not listed is removed.
+# scripts/tests/test-deploy-backup-expiry.sh keeps deletion inside that folder.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: R2BucketLifecycle
 metadata:
@@ -13,10 +20,27 @@ metadata:
 spec:
   managementPolicies:
     - Observe
+    - Create
+    - Update
   providerConfigRef:
     kind: ClusterProviderConfig
     name: cloudflare
   forProvider:
     bucketName: platform-backups
     jurisdiction: default
-    rules: []
+    rules:
+      # Cloudflare's own rule for a new bucket: it drops unfinished uploads.
+      - id: Default Multipart Abort Rule
+        enabled: true
+        abortMultipartUploadsTransition:
+          condition:
+            type: Age
+            maxAge: 604800
+      - id: expire-hosted-projects
+        enabled: true
+        conditions:
+          prefix: hosted-projects/
+        deleteObjectsTransition:
+          condition:
+            type: Age
+            maxAge: 2505600
