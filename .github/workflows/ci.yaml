@@ -112,7 +112,7 @@ jobs:
             echo "::error::The Platform's external-dns HelmRelease does not name one chart version"
             exit 1
           fi
-          echo "schema=https://raw.githubusercontent.com/kubernetes-sigs/external-dns/external-dns-helm-chart-$version/charts/external-dns/crds/dnsendpoints.externaldns.k8s.io.yaml" >> "$GITHUB_OUTPUT"
+          echo "schema=https://raw.githubusercontent.com/kubernetes-sigs/external-dns/external-dns-helm-chart-${version}/charts/external-dns/crds/dnsendpoints.externaldns.k8s.io.yaml" >> "$GITHUB_OUTPUT"
         shell: bash
       - name: Validate manifests against the provider the Platform runs
         uses: devantler-tech/.github/actions/validate-crossplane-manifests@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
