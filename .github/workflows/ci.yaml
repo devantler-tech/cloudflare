@@ -80,15 +80,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    env:
-      # The CLI is downloaded from Crossplane's release host and checked against this
-      # digest before it runs. The image supplies Crossplane's built-in schemas; keep it
-      # at the version the Platform runs (its crossplane HelmRelease). The provider
-      # version is not pinned here: the validator reads it from the Platform's Provider
-      # manifest.
-      CROSSPLANE_CLI_URL: https://cli.crossplane.io/stable/v2.5.0/bin/linux_arm64/crossplane
-      CROSSPLANE_CLI_SHA256: 2ae3bfe43206e47454c2634dace1427bd35794f616619e8f34ce23ce5b811dfd
-      CROSSPLANE_IMAGE: xpkg.crossplane.io/crossplane/crossplane:v2.4.3
     steps:
       - name: 🔒 Harden runner
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -98,13 +89,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install the Crossplane CLI
-        run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/crossplane" "$CROSSPLANE_CLI_URL"
-          echo "${CROSSPLANE_CLI_SHA256}  $RUNNER_TEMP/crossplane" | sha256sum --check --strict
-          chmod +x "$RUNNER_TEMP/crossplane"
-          "$RUNNER_TEMP/crossplane" version --client
-        shell: bash
       - name: Build manifests
         # kubectl, with its built-in kustomize, is preinstalled on the runner. The
         # Platform's Flux Kustomization then substitutes the private values it reads
@@ -117,12 +101,28 @@ jobs:
             bash scripts/substitute-flux-variables.sh CLOUDFLARE_PORTAL_JOURNAL_BUCKET \
               > "$RUNNER_TEMP/manifests.yaml"
         shell: bash
+      - name: Find the DNSEndpoint schema the Platform runs
+        id: dns
+        # The external-dns chart version in the Platform's HelmRelease names the release that
+        # carries the schema. Anything but one plain version fails.
+        run: |
+          version=$(curl -fsSL --retry 3 https://raw.githubusercontent.com/devantler-tech/platform/main/k8s/bases/infrastructure/external-dns/helm-release.yaml |
+            yq e -N 'select(.kind == "HelmRelease" and .spec.chart.spec.chart == "external-dns") | .spec.chart.spec.version' -)
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The Platform's external-dns HelmRelease does not name one chart version"
+            exit 1
+          fi
+          echo "schema=https://raw.githubusercontent.com/kubernetes-sigs/external-dns/external-dns-helm-chart-$version/charts/external-dns/crds/dnsendpoints.externaldns.k8s.io.yaml" >> "$GITHUB_OUTPUT"
+        shell: bash
       - name: Validate manifests against the provider the Platform runs
-        run: bash scripts/validate-crossplane-schemas.sh "$RUNNER_TEMP/crossplane" "$RUNNER_TEMP/manifests.yaml"
-        shell: bash
-      - name: Check the validation catches seeded defects
-        run: bash scripts/test-validate-crossplane-schemas.sh "$RUNNER_TEMP/crossplane" "$RUNNER_TEMP/manifests.yaml"
-        shell: bash
+        uses: devantler-tech/.github/actions/validate-crossplane-manifests@48aa13607b8e543312569ddace43968cf0dd2715 # v26.24.0
+        with:
+          manifests: ${{ runner.temp }}/manifests.yaml
+          schemas: |
+            https://raw.githubusercontent.com/devantler-tech/platform/main/k8s/bases/infrastructure/crossplane/provider-cloudflare.yaml
+            ${{ steps.dns.outputs.schema }}
+          # Keep this at the version the Platform runs (its crossplane HelmRelease).
+          crossplane-image: xpkg.crossplane.io/crossplane/crossplane:v2.4.3
 
   retired-repo-links:
     permissions:

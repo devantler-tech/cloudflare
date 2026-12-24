@@ -24,7 +24,7 @@ same change. A changed record in
 `deploy/dns-endpoint.yaml` needs the platform's `restrict-explicit-dns-records`
 allow-list changed first. CI validates `deploy/` against the provider release
 and the external-dns `DNSEndpoint` CRD the platform runs
-(`scripts/validate-crossplane-schemas.sh` and its self-test), after
+(the shared `validate-crossplane-manifests` action), after
 `scripts/substitute-flux-variables.sh` puts placeholders in for the variables.
 
 Platform-specific consumers stay in `devantler-tech/platform`: ExternalSecrets,
