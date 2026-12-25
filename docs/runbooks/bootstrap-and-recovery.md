@@ -203,12 +203,18 @@ resources, and the URL is off between trials
    the URL to be off, removes anything an interrupted trial left behind, and
    checks that the bucket is empty and neither file can be read.
 
-Never re-run a run or one of its jobs: every job refuses a second attempt. Dispatch the
-workflow again instead.
+Never re-run a run or one of its jobs: a second attempt fails before it reaches Cloudflare.
+Dispatch the workflow again instead. A run whose jobs were all skipped, for example because of
+a mistyped confirmation, proves nothing.
+
+If the runner is lost in the middle of a trial, the two files stay readable until step 3 has
+closed the address, because mode `closed` cleans up only then. They hold public keys and no
+secret.
 
 The workflow needs no stored storage credential. Each storage step uses a new
 15-minute session for this bucket only, minted from the repository's API token,
-and sessions that read or write files reach only those two.
+and sessions that read or write files reach only those two. The limit
+is set in `scripts/witness-discovery-object-store.sh`, which asks for the session.
 
 ## The Crossplane provider's token
 

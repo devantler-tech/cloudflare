@@ -34,14 +34,14 @@ jobs:
   # The deploy/ change that opens or closes the development URL comes first, so
   # this workflow only reads the setting and never changes it.
   # Every job works only in the first attempt. A re-run of one job would skip the checks in
-  # `origin` and give the documents a stamp that `closed` does not clean up. The other jobs
-  # fail on a re-run, because GitHub shows a skipped job as a success.
+  # `origin` and give the documents a stamp that `closed` does not clean up. The first step of
+  # each job fails on a re-run, because GitHub shows a skipped job as a success.
   origin:
     name: Verify the dispatch and the managed origin
     if: >-
       github.repository == 'devantler-tech/cloudflare' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.run_attempt == 1 && github.event.sender.type == 'User' &&
+      github.event.sender.type == 'User' &&
       github.event.sender.login == 'devantler' && github.event.sender.id == 26203420 &&
       inputs.confirmation == 'RUN_WITNESS_DISCOVERY'
     runs-on: ubuntu-latest
@@ -49,6 +49,8 @@ jobs:
     outputs:
       issuer: ${{ steps.origin.outputs.issuer }}
     steps:
+      - name: Refuse a re-run
+        run: '[[ "$GITHUB_RUN_ATTEMPT" == 1 ]]'
       - name: Check out protected main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

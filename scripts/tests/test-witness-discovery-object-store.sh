@@ -60,7 +60,7 @@ if [[ $url == "https://api.cloudflare.com/client/v4/accounts/$FIXTURE_ACCOUNT/r2
   [[ $method == POST && $config == 'header = "Authorization: Bearer fixture-cloudflare-api-token"' ]]
   jq -e --arg mode "$FIXTURE_MODE" --arg parent "$FIXTURE_PARENT" '
     .bucket=="world-at-ruin-witness-discovery" and .parentAccessKeyId==$parent and .ttlSeconds==900
-    and (if $mode=="empty" or $mode=="occupied" or $mode=="truncated" or $mode=="incomplete" or
+    and (if $mode=="empty" or $mode=="empty-500" or $mode=="occupied" or $mode=="truncated" or $mode=="incomplete" or
              $mode=="staged" or $mode=="extra" then
       keys==["bucket","parentAccessKeyId","permission","ttlSeconds"] and .permission=="object-read-only"
     else
@@ -84,7 +84,7 @@ if [[ $url == "$base" ]]; then
   esac
   printf 'GET bucket\n' >> "$FIXTURE_DIR/requests"
   case $FIXTURE_MODE in
-    empty) result='<KeyCount>0</KeyCount><IsTruncated>false</IsTruncated>' ;;
+    empty | empty-500) result='<KeyCount>0</KeyCount><IsTruncated>false</IsTruncated>' ;;
     occupied) result='<KeyCount>1</KeyCount><IsTruncated>false</IsTruncated><Contents><Key>foreign.json</Key></Contents>' ;;
     truncated) result='<KeyCount>0</KeyCount><IsTruncated>true</IsTruncated><NextContinuationToken>next</NextContinuationToken>' ;;
     incomplete) result='<KeyCount>1</KeyCount><IsTruncated>false</IsTruncated>' ;;
@@ -93,7 +93,7 @@ if [[ $url == "$base" ]]; then
     *) exit 91 ;;
   esac
   printf '<ListBucketResult><Name>world-at-ruin-witness-discovery</Name><Prefix></Prefix>%s</ListBucketResult>\n' "$result" > "$output"
-  printf 200
+  if [[ $FIXTURE_MODE == empty-500 ]]; then printf 500; else printf 200; fi
   exit
 fi
 case $url in
@@ -122,13 +122,21 @@ case $method in
     if [[ $FIXTURE_MODE == collision && $key == discovery ]]; then printf 412; else printf 200; fi ;;
   HEAD)
     if [[ $FIXTURE_MODE == absent && $key == jwks ]]; then printf 404; exit; fi
+    # Only 404 means that the document is gone.
+    if [[ $FIXTURE_MODE == unclear-$key-* ]]; then
+      status=${FIXTURE_MODE##*-}
+      [[ $status != network ]] || exit 28
+      printf 'X-Amz-Meta-Witness-Run: 7654321.1\r\n' > "$dump"
+      printf '%s' "$status"
+      exit
+    fi
     if [[ $FIXTURE_MODE == foreign && $key == discovery ]]; then
       printf 'X-Amz-Meta-Witness-Run: 7654321.1 foreign\r\n' > "$dump"
     else
       printf 'X-Amz-Meta-Witness-Run: 7654321.1\r\n' > "$dump"
     fi
     printf 200 ;;
-  DELETE) printf 204 ;;
+  DELETE) if [[ $FIXTURE_MODE == undeleted-* ]]; then printf '%s' "${FIXTURE_MODE#undeleted-}"; else printf 204; fi ;;
   *) exit 90 ;;
 esac
 CURL
@@ -161,6 +169,19 @@ run absent cleanup || {
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nDELETE discovery\nHEAD jwks' ]]
 if run foreign cleanup; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nHEAD jwks\nDELETE jwks' ]]
+for unclear in 401 403 410 500 network; do
+  for document in discovery jwks; do
+    if run "unclear-$document-$unclear" cleanup; then
+      printf 'Cleanup took %s for a removed %s document\n' "$unclear" "$document" >&2
+      exit 1
+    fi
+    grep -Fxq "HEAD $document" "$scratch/requests"
+    if grep -Fxq "DELETE $document" "$scratch/requests"; then exit 1; fi
+  done
+done
+for unclear in 200 202 403; do
+  if run "undeleted-$unclear" cleanup; then exit 1; fi
+done
 if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery' ]]
 if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 1; fi
@@ -183,6 +204,8 @@ run empty census || {
   exit 1
 }
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
+if run empty-500 census; then exit 1; fi
+refused_at census-request
 if run occupied census; then exit 1; fi
 refused_at census-mismatch
 if run truncated census; then exit 1; fi

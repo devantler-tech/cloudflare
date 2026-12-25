@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Verify the two fixed discovery paths from a runner without write credentials.
+# Verify the two fixed discovery paths as anyone on the internet would. Some callers hold the
+# API token for other commands in the same step, so drop it before anything else runs.
 set -euo pipefail
+unset CLOUDFLARE_API_TOKEN
 
 refuse() {
   printf 'Witness discovery public check refused: %s\n' "$1" >&2
