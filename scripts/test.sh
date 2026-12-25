@@ -10,6 +10,7 @@ bash scripts/tests/test-witness-discovery-artifact.sh
 bash scripts/tests/test-witness-discovery-object-store.sh
 bash scripts/tests/test-witness-discovery-configuration.sh
 bash scripts/tests/test-witness-managed-origin.sh
+bash scripts/tests/test-witness-discovery-workflow.sh
 bash scripts/tests/test-portal-rehearsal-sessions.sh
 bash scripts/tests/test-stage-recovery-session.sh
 bash scripts/tests/test-portal-journal-protection.sh
