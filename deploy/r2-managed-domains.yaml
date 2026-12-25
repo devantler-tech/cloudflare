@@ -18,4 +18,4 @@ spec:
   forProvider:
     bucketName: world-at-ruin-witness-discovery
     jurisdiction: default
-    enabled: false
+    enabled: true
