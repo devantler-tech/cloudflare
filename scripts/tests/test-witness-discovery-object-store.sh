@@ -165,13 +165,16 @@ if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery' ]]
 if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 1; fi
 [[ ! -s $scratch/requests ]]
-for scenario in wrong-zone expired-token; do
-  if run "$scenario" upload "$issuer" "$scratch/valid.json"; then exit 1; fi
+stopped_at() {
   [[ ! -s $scratch/requests ]]
-done
-grep -Fxq 'WITNESS_DISCOVERY_OBJECTS=UNVERIFIED stage=parent' "$scratch/error"
+  grep -Fxq "WITNESS_DISCOVERY_OBJECTS=UNVERIFIED stage=$1" "$scratch/error"
+}
+if run wrong-zone upload "$issuer" "$scratch/valid.json"; then exit 1; fi
+stopped_at account
+if run expired-token upload "$issuer" "$scratch/valid.json"; then exit 1; fi
+stopped_at parent
 if FIXTURE_TOKEN='not a token' run upload upload "$issuer" "$scratch/valid.json"; then exit 1; fi
-[[ ! -s $scratch/requests ]]
+stopped_at parent
 run empty census || {
   cat "$scratch/error" >&2
   exit 1

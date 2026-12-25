@@ -199,12 +199,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # An interrupted trial can leave its documents behind. The cleanup removes
-      # only documents that carry that run's stamp, and passes when none are left.
+      # An interrupted trial can leave its documents behind. Only then does the
+      # cleanup run, and it removes only documents that carry that run's stamp.
       - name: Remove any leftovers of the trial run and check from outside
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          bash scripts/witness-discovery-object-store.sh cleanup
-          bash scripts/witness-discovery-object-store.sh census
-          bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER"
+          if ! bash scripts/witness-discovery-object-store.sh census; then
+            bash scripts/witness-discovery-object-store.sh cleanup
+            bash scripts/witness-discovery-object-store.sh census
+          fi
+          bash scripts/check-witness-discovery-public.sh closed "$WITNESS_ISSUER"

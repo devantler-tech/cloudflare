@@ -203,7 +203,7 @@ resources, and the URL is off between trials
    the URL to be off, removes anything an interrupted trial left behind, and
    checks that the bucket is empty and neither file can be read.
 
-The workflow needs no stored storage credential. Each storage request uses a new
+The workflow needs no stored storage credential. Each storage step uses a new
 15-minute session for this bucket only, minted from the repository's API token,
 and sessions that read or write files reach only those two.
 

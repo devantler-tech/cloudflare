@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Every request uses a new 15-minute session, minted from the repository's API
+# Every call uses a new 15-minute session, minted from the repository's API
 # token the way the Stage recovery issuer does it, and limited to the witness
 # bucket. Sessions that write or read objects reach only the two trial files.
 set +x

@@ -18,7 +18,7 @@ case $mode in
       [[ $(wc -c <"$file") -le 32768 ]] || refuse "oversized expected document"
     done
     ;;
-  retired) [[ $# == 2 ]] || refuse "retired checks only need the issuer" ;;
+  retired | closed) [[ $# == 2 ]] || refuse "$mode checks only need the issuer" ;;
   *) refuse "invalid check mode" ;;
 esac
 
@@ -36,9 +36,12 @@ check_path() {
     --url "$issuer/$key" 2>/dev/null) || refuse "HTTPS response unavailable for $key"
 
   status=${receipt%% *}
-  if [[ $mode == retired ]]; then
-    case $status in
-      403 | 404 | 410) return 0 ;;
+  if [[ $mode != published ]]; then
+    case $mode:$status in
+      *:403 | *:404 | *:410) return 0 ;;
+      # An r2.dev address whose public access is off answers 401. During a trial
+      # the address is on, so there 401 is no proof that a document is gone.
+      closed:401) return 0 ;;
       *) refuse "could not confirm public removal for $key" ;;
     esac
   fi
