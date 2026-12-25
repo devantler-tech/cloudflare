@@ -17,3 +17,4 @@ resources:
   - r2-managed-domains.yaml
   - r2-bucket-locks.yaml
   - r2-bucket-lifecycles.yaml
+  - account-tokens.yaml

@@ -230,8 +230,8 @@ Bootstrap and recovery). The account owner keeps it by hand:
    key `api_token`, and nowhere else. It is an ordinary service key: only the provider in the
    cluster uses it, and its recovery path is the dashboard, so it needs no copy outside the
    cluster (ADR 0003, Bootstrap and recovery). The platform's ExternalSecret builds the
-   provider's Secret from it. Its definition joins it there in the change that adopts the
-   token as an `AccountToken`.
+   provider's Secret from it. `deploy/account-tokens.yaml` only watches the token, by its
+   name, so its definition is stored nowhere.
 3. **Widen it once.** The change that deleted the OpenTofu apply workflows (decision 5) made
    this step due. Edit the token to the Edit permissions of the same kinds. Editing keeps its
    value, so nothing else changes.

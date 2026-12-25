@@ -1,0 +1,21 @@
+---
+# The API token provider-cloudflare itself signs in with, found by its name.
+# status.atProvider shows whether it is active, when it expires and when it was
+# last used.
+#
+# Crossplane only observes it (managementPolicies), so it needs no definition:
+# the account owner keeps the token by hand, as
+# docs/runbooks/bootstrap-and-recovery.md says, and its permissions stay out of
+# Git. If Cloudflare no longer lists the token, Synced turns False.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: AccountToken
+metadata:
+  name: provider-cloudflare
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: provider-cloudflare
