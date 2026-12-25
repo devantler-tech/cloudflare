@@ -17,7 +17,11 @@ export GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/portal-re
 export GITHUB_RUN_ID=49112345679 PLATFORM_RUN=49112345678 GITHUB_SHA
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_EVENT_PATH="$base/event.json" GITHUB_OUTPUT="$base/outputs"
-export GH_TOKEN=github_pat_synthetic_rehearsal_read_access
+# GitHub App tokens come in two formats: short and opaque, and long with dots and hyphens.
+export ISSUER_OPAQUE_TOKEN=ghs_SyntheticRehearsalReadAccess0123456789
+export ISSUER_LONG_TOKEN
+ISSUER_LONG_TOKEN="ghs_1025824_fictional.$(printf "%0300d" 0 | tr 0 a).signature-with_both"
+export GH_TOKEN=$ISSUER_LONG_TOKEN
 export ISSUER_PLATFORM_HEAD=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 export ISSUER_FIXTURE_ACCOUNT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export ISSUER_FIXTURE_BUCKET=fictional-recovery-journal
@@ -83,7 +87,10 @@ platform=https://api.github.com/repos/devantler-tech/platform
 provider=https://api.cloudflare.com/client/v4
 r2="$provider/accounts/$ISSUER_FIXTURE_ACCOUNT/r2"
 if [[ $url == "$platform/"* ]]; then
-  [[ $configuration == 'header = "Authorization: Bearer github_pat_synthetic_rehearsal_read_access"' ]]
+  case "$configuration" in
+    "header = \"Authorization: Bearer $ISSUER_OPAQUE_TOKEN\"" | "header = \"Authorization: Bearer $ISSUER_LONG_TOKEN\"") ;;
+    *) exit 85 ;;
+  esac
 else
   [[ $url == "$provider/"* ]]
   [[ $configuration == 'header = "Authorization: Bearer fictional-provider-token-value"' ]]
@@ -191,7 +198,8 @@ export AUTHORIZATION_SHA256
 AUTHORIZATION_SHA256=$(sed -n 's/^sha256=//p' "$GITHUB_OUTPUT")
 export CLOUDFLARE_API_TOKEN=fictional-provider-token-value
 export CLOUDFLARE_PORTAL_JOURNAL_BUCKET="$ISSUER_FIXTURE_BUCKET"
-bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/issue.log"
+# Admission used the long format; issue with the opaque one.
+GH_TOKEN=$ISSUER_OPAQUE_TOKEN bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/issue.log"
 grep -qx 'PORTAL_REHEARSAL_ISSUER=VERIFIED' "$base/issue.log"
 age -d -i "$base/identity.key" "$RUNNER_TEMP/portal-rehearsal-sessions.age" |
   jq -e --arg run "$PLATFORM_RUN" --arg issuer "$GITHUB_RUN_ID" --arg head "$ISSUER_PLATFORM_HEAD" \
@@ -213,8 +221,13 @@ expect_refusal() {
   grep -qx "PORTAL_REHEARSAL_ISSUER=UNVERIFIED stage=$stage" "$base/refusal.log"
   [[ $(grep -c '^POST ' "$base/provider-calls") == 2 ]]
 }
+# The long format passes the token check here and stops at the finished output.
 expect_refusal issue-output bash scripts/issue-portal-rehearsal-sessions.sh issue
 mv "$RUNNER_TEMP/portal-rehearsal-sessions.age" "$base/verified.age"
+for token in github_pat_synthetic_rehearsal_read_access0123456789 ghs_short '' \
+  "$ISSUER_OPAQUE_TOKEN\"" "$ISSUER_OPAQUE_TOKEN"$'\nurl = x' "ghs_$(printf '%01021d' 0)"; do
+  GH_TOKEN=$token expect_refusal github-authorization bash scripts/issue-portal-rehearsal-sessions.sh issue
+done
 GITHUB_RUN_ID=49112345680 expect_refusal authorization bash scripts/issue-portal-rehearsal-sessions.sh issue
 AUTHORIZATION_SHA256=$(printf '%064d' 0) expect_refusal authorization bash scripts/issue-portal-rehearsal-sessions.sh issue
 ISSUER_SCENARIO=wrong-workflow expect_refusal platform-run bash scripts/issue-portal-rehearsal-sessions.sh issue

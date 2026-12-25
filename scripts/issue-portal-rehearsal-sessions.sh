@@ -21,8 +21,8 @@ rehearsal_dispatch || fail dispatch
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && ${RUNNER_TEMP:-} == /* &&
 -d $RUNNER_TEMP && ! -L $RUNNER_TEMP ]] || fail source
 unset CURL_HOME CURL_CA_BUNDLE SSL_CERT_FILE SSL_CERT_DIR
-[[ ${#github_token} -ge 20 && ${#github_token} -le 1024 &&
-  $github_token =~ ^[A-Za-z0-9_]+$ ]] || fail github-authorization
+# Current GitHub App tokens contain dots and hyphens; earlier ones do not.
+[[ $github_token =~ ^ghs_[A-Za-z0-9._-]{36,}$ && ${#github_token} -le 1024 ]] || fail github-authorization
 if [[ $mode == admit && -n $provider_token ]]; then fail provider-before-admission; fi
 scratch=$(mktemp -d "$RUNNER_TEMP/portal-issuer.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
