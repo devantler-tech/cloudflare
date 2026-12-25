@@ -53,6 +53,11 @@ case $FIXTURE_MODE in
       discovery.json) printf '404 text/plain' ;;
       jwks.json) printf '200 application/json' ;;
     esac ;;
+  half-closed)
+    case $file in
+      discovery.json) printf '401 text/html' ;;
+      jwks.json) printf '200 application/json' ;;
+    esac ;;
   outage) printf '503 text/html' ;;
   network) exit 28 ;;
   *) exit 90 ;;
@@ -85,10 +90,9 @@ probe retired retired "$issuer"
 requested_both
 probe closed closed "$issuer"
 requested_both
-probe retired closed "$issuer"
-requested_both
+reject retired closed "$issuer"
 reject closed retired "$issuer"
-reject one-still-public closed "$issuer"
+reject half-closed closed "$issuer"
 requested_both
 reject outage closed "$issuer"
 reject wrong-body published "$issuer" "$scratch/discovery.json" "$scratch/jwks.json"

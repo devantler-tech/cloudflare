@@ -165,9 +165,12 @@ if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery' ]]
 if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 1; fi
 [[ ! -s $scratch/requests ]]
+refused_at() {
+  grep -Fxq "WITNESS_DISCOVERY_OBJECTS=UNVERIFIED stage=$1" "$scratch/error"
+}
 stopped_at() {
   [[ ! -s $scratch/requests ]]
-  grep -Fxq "WITNESS_DISCOVERY_OBJECTS=UNVERIFIED stage=$1" "$scratch/error"
+  refused_at "$1"
 }
 if run wrong-zone upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 stopped_at account
@@ -181,14 +184,18 @@ run empty census || {
 }
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
 if run occupied census; then exit 1; fi
+refused_at census-mismatch
 if run truncated census; then exit 1; fi
+refused_at census-mismatch
 if run incomplete census; then exit 1; fi
+refused_at census-mismatch
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
 run staged census-staged || {
   cat "$scratch/error" >&2
   exit 1
 }
 if run extra census-staged; then exit 1; fi
+refused_at census-mismatch
 [[ $(cat "$scratch/requests") == $'issue\nGET bucket' ]]
 run verified verify-staged "$issuer" "$scratch/valid.json" || {
   cat "$scratch/error" >&2
@@ -196,5 +203,7 @@ run verified verify-staged "$issuer" "$scratch/valid.json" || {
 }
 [[ $(cat "$scratch/requests") == $'issue\nGET discovery\nGET jwks' ]]
 if run wrong-bytes verify-staged "$issuer" "$scratch/valid.json"; then exit 1; fi
+refused_at staged-keys
 if run wrong-mime verify-staged "$issuer" "$scratch/valid.json"; then exit 1; fi
+refused_at staged-discovery
 printf '%s\n' 'PASS: exact-object grants, scoped cleanup, complete bucket census and private staged readback'

@@ -38,9 +38,10 @@ check_path() {
   status=${receipt%% *}
   if [[ $mode != published ]]; then
     case $mode:$status in
-      *:403 | *:404 | *:410) return 0 ;;
-      # An r2.dev address whose public access is off answers 401. During a trial
-      # the address is on, so there 401 is no proof that a document is gone.
+      retired:403 | retired:404 | retired:410) return 0 ;;
+      # An r2.dev address whose public access is off answers 401. During a trial the address
+      # is on, so there 401 proves nothing. Afterwards only 401 does: an open address of an
+      # empty bucket answers 404.
       closed:401) return 0 ;;
       *) refuse "could not confirm public removal for $key" ;;
     esac
