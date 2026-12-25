@@ -218,11 +218,11 @@ is set in `scripts/witness-discovery-object-store.sh`, which asks for the sessio
 
 ## The Crossplane provider's token
 
-`provider-cloudflare` signs in with one account API token, `provider-cloudflare`. Nothing in
+`provider-cloudflare` signs in with one user API token, `provider-cloudflare`. Nothing in
 Git can create it, because the provider needs it before it can create anything (ADR 0003,
 Bootstrap and recovery). The account owner keeps it by hand:
 
-1. **Mint it.** In the dashboard, go to **Manage Account → API Tokens → Create Token →
+1. **Mint it.** In the dashboard, go to **My Profile → API Tokens → Create Token →
    Custom token** and name it `provider-cloudflare`. Give it only the Read permissions that the
    provider's README lists for the kinds in `deploy/`, with its zone resources limited to the
    zone. Its exact permissions stay out of Git (ADR 0003, decision 3).
@@ -230,8 +230,8 @@ Bootstrap and recovery). The account owner keeps it by hand:
    key `api_token`, and nowhere else. It is an ordinary service key: only the provider in the
    cluster uses it, and its recovery path is the dashboard, so it needs no copy outside the
    cluster (ADR 0003, Bootstrap and recovery). The platform's ExternalSecret builds the
-   provider's Secret from it. `deploy/account-tokens.yaml` only watches the token, by its
-   name, so its definition is stored nowhere.
+   provider's Secret from it. No managed resource watches this token: an `AccountToken` finds
+   only account tokens, and this is a user token.
 3. **Widen it once.** The change that deleted the OpenTofu apply workflows (decision 5) made
    this step due. Edit the token to the Edit permissions of the same kinds. Editing keeps its
    value, so nothing else changes.

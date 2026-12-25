@@ -1,16 +1,16 @@
 ---
-# The API token provider-cloudflare itself signs in with, found by its name.
-# status.atProvider shows whether it is active, when it expires and when it was
-# last used.
+# The account's API tokens that a service depends on, found by their names.
+# status.atProvider shows whether a token is active, when it expires and when
+# it was last used. If Cloudflare no longer lists a token, Synced turns False.
 #
-# Crossplane only observes it (managementPolicies), so it needs no definition:
-# the account owner keeps the token by hand, as
-# docs/runbooks/bootstrap-and-recovery.md says, and its permissions stay out of
-# Git. If Cloudflare no longer lists the token, Synced turns False.
+# Crossplane only observes them (managementPolicies), so they need no
+# definition: the account owner keeps them by hand, and what they may do stays
+# out of Git (ADR 0003, decision 3). provider-cloudflare's own token is not
+# here, because it is a user token and only account tokens can be observed.
 apiVersion: cloudflare.m.crossplane.io/v1alpha1
 kind: AccountToken
 metadata:
-  name: provider-cloudflare
+  name: platform-gitops
 spec:
   managementPolicies:
     - Observe
@@ -18,4 +18,30 @@ spec:
     kind: ClusterProviderConfig
     name: cloudflare
   forProvider:
-    name: provider-cloudflare
+    name: platform-gitops
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: AccountToken
+metadata:
+  name: r2-account-token
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: R2 Account Token
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: AccountToken
+metadata:
+  name: wedding-db-backup
+spec:
+  managementPolicies:
+    - Observe
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: wedding-db-backup
