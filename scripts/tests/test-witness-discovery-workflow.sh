@@ -9,30 +9,36 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 yq -o=json '.' "$workflow" >"$scratch/workflow.json"
 
-# The two steps whose result is the trial's proof are compared whole. A single added line
-# such as `set +e` would otherwise turn a failed check into a success.
-cat >"$scratch/cleanup" <<'STEP'
+# Every step that touches the bucket or the public address, compared whole. A single added
+# line such as `set +e` or `exit 0` would otherwise turn a failed check into a success.
+cat >"$scratch/steps" <<'STEPS'
+== Require an empty bucket and no public documents
+bash scripts/witness-discovery-object-store.sh census
+bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER"
+== Publish exactly the two documents
+bundle="$RUNNER_TEMP/witness-files/bundle.json"
+bash scripts/witness-discovery-object-store.sh upload "$WITNESS_ISSUER" "$bundle"
+bash scripts/witness-discovery-object-store.sh census-staged
+bash scripts/witness-discovery-object-store.sh verify-staged "$WITNESS_ISSUER" "$bundle"
+== Verify both public HTTPS responses
+output="$RUNNER_TEMP/witness-files"
+bash scripts/check-witness-discovery-public.sh published "$WITNESS_ISSUER" "$output/discovery.json" "$output/jwks.json"
+== Remove this run's documents and verify the empty bucket
 result=0
 bash scripts/witness-discovery-object-store.sh cleanup || result=$?
 bash scripts/witness-discovery-object-store.sh census || result=$?
 bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER" || result=$?
 exit "$result"
-STEP
-cat >"$scratch/closed" <<'STEP'
+== Remove any leftovers of the trial run and check from outside
 if ! bash scripts/witness-discovery-object-store.sh census; then
   bash scripts/witness-discovery-object-store.sh cleanup
   bash scripts/witness-discovery-object-store.sh census
 fi
 bash scripts/check-witness-discovery-public.sh closed "$WITNESS_ISSUER"
-STEP
+STEPS
 
 guarded() {
-  jq -e --rawfile cleanup "$scratch/cleanup" --rawfile closed "$scratch/closed" '
-    def text: rtrimstr("\n");
-    # Every call to the two scripts that touch the bucket or the public address, in order.
-    def calls: [.steps[].run // "" | split("\n")[]
-      | select(test("witness-discovery-object-store|check-witness-discovery-public"))
-      | gsub("^ +| +$"; "") | sub("^bash scripts/"; "")];
+  jq -e --rawfile steps "$scratch/steps" '
     def secret_steps: [.steps[] | select(tostring | contains("secrets.")) | .name];
     (.on | keys) == ["workflow_dispatch"]
     and .permissions == {contents:"read"}
@@ -47,9 +53,9 @@ guarded() {
       and contains("github.event.sender.type == '\''User'\''")
       and contains("github.event.sender.id == 26203420")
       and contains("inputs.confirmation == '\''RUN_WITNESS_DISCOVERY'\''"))
-    and (.jobs.fixture.if | contains("inputs.mode == '\''trial'\''"))
-    and (.jobs.trial.if | contains("inputs.mode == '\''trial'\''"))
-    and (.jobs.closed.if | contains("inputs.mode == '\''closed'\''"))
+    and .jobs.fixture.if == "${{ inputs.mode == '\''trial'\'' }}"
+    and .jobs.trial.if == "${{ inputs.mode == '\''trial'\'' }}"
+    and .jobs.closed.if == "${{ inputs.mode == '\''closed'\'' }}"
     and .jobs.fixture.needs == "origin" and .jobs.closed.needs == "origin"
     and .jobs.trial.needs == ["origin","fixture"]
     and (.jobs.origin | secret_steps) == ["Require the URL to be open for a trial and off afterwards"]
@@ -59,18 +65,9 @@ guarded() {
       "Require an empty bucket and no public documents",
       "Publish exactly the two documents",
       "Remove this run'\''s documents and verify the empty bucket"]
-    and (.jobs.trial | calls) == [
-      "witness-discovery-object-store.sh census",
-      "check-witness-discovery-public.sh retired \"$WITNESS_ISSUER\"",
-      "witness-discovery-object-store.sh upload \"$WITNESS_ISSUER\" \"$bundle\"",
-      "witness-discovery-object-store.sh census-staged",
-      "witness-discovery-object-store.sh verify-staged \"$WITNESS_ISSUER\" \"$bundle\"",
-      "check-witness-discovery-public.sh published \"$WITNESS_ISSUER\" \"$output/discovery.json\" \"$output/jwks.json\"",
-      "witness-discovery-object-store.sh cleanup || result=$?",
-      "witness-discovery-object-store.sh census || result=$?",
-      "check-witness-discovery-public.sh retired \"$WITNESS_ISSUER\" || result=$?"]
-    and (.jobs.trial.steps[-1].run | text) == ($cleanup | text)
-    and (.jobs.closed.steps[-1].run | text) == ($closed | text)
+    and ([(.jobs.trial, .jobs.closed).steps[]
+      | select(.run // "" | test("witness-discovery-object-store|check-witness-discovery-public"))
+      | "== \(.name)\n\(.run | rtrimstr("\n"))\n"] | add) == $steps
     # Every step runs, and stops at its first error.
     and .defaults == {run:{shell:"bash"}}
     and ([.jobs[], .jobs[].steps[] | has("shell") or has("defaults")] | any | not)
@@ -141,5 +138,10 @@ del(.jobs.closed.steps[0])
 .jobs.closed.defaults.run.shell = "bash {0}"
 .defaults.run.shell = "bash {0}"
 del(.jobs.trial.steps[] | select(.id == "publish").id)
+.jobs.closed.if = "${{ inputs.mode == 'closed' && false }}"
+.jobs.trial.if = "${{ always() && inputs.mode == 'trial' }}"
+(.jobs.trial.steps[] | select(.name | startswith("Verify both")).run) |= "exit 0\n" + .
+(.jobs.trial.steps[] | select(.name | startswith("Require an empty")).run) |= "set +e\n" + .
+(.jobs.trial.steps[] | select(.id == "publish").run) |= sub("(?<up>[^\n]*upload[^\n]*\n)"; "\(.up)exit 0\n")
 MUTATIONS
 printf '%s\n' 'PASS: the witness trial workflow keeps its attempt, sender, credential and cleanup guards'
