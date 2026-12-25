@@ -121,7 +121,11 @@ case "$method $url" in
     ;;
   "GET $r2/buckets/$ISSUER_FIXTURE_BUCKET/lock")
     [[ $header == 'cf-r2-jurisdiction: eu' ]]
-    printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"account-removal-retention","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":2592000}}]}}' >"$output"
+    if [[ ${ISSUER_SCENARIO:-} == unlocked-journal ]]; then
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    else
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"account-removal-retention","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":2592000}}]}}' >"$output"
+    fi
     ;;
   "GET $r2/buckets/$ISSUER_FIXTURE_BUCKET/lifecycle")
     [[ $header == 'cf-r2-jurisdiction: eu' ]]
@@ -255,6 +259,7 @@ GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts
   GITHUB_RUN_ATTEMPT=2 expect_scope_refusal dispatch
   RECEIPT_RECIPIENT=unbound expect_scope_refusal dispatch
   ISSUER_SCENARIO=public-control expect_scope_refusal control
+  ISSUER_SCENARIO=unlocked-journal expect_scope_refusal journal
 )
 
 unset CLOUDFLARE_API_TOKEN
@@ -263,6 +268,13 @@ mkdir "$base/missing-digest"
 RUNNER_TEMP="$base/missing-digest" GITHUB_OUTPUT="$base/missing-digest-output" ISSUER_SCENARIO=missing-digest \
   expect_refusal authorization-digest bash scripts/issue-portal-rehearsal-sessions.sh admit
 [[ ! -s $base/missing-digest-output ]]
+
+# The writer can delete, so the bucket lock protects the records. No session is
+# requested when either bucket is not protected as expected.
+for refusal in unlocked-journal:journal public-control:control; do
+  CLOUDFLARE_API_TOKEN=fictional-provider-token-value ISSUER_SCENARIO=${refusal%%:*} \
+    expect_refusal "${refusal#*:}" bash scripts/issue-portal-rehearsal-sessions.sh issue
+done
 
 # A session that holds the parent's own secret is not a scoped session, and the reader
 # must not share the writer's secret or token.

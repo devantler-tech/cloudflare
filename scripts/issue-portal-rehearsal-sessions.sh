@@ -136,8 +136,9 @@ for role in writer reader; do
     >"$scratch/request.json" || fail session-request
   rehearsal_provider_request "$provider_token" POST "$r2_api/temp-access-credentials" "$scratch/$role.json" "$scratch/request.json" eu || fail session
   backend_session "$scratch/$role.json" || fail session
-  jq -e --arg parent "${parent_secret%% *}" '.result.secretAccessKey != $parent' "$scratch/$role.json" >/dev/null 2>&1 ||
-    fail session
+  printf '%s' "${parent_secret%% *}" |
+    jq -e --rawfile parent /dev/stdin '($parent | test("\\A[a-f0-9]{64}\\z")) and .result.secretAccessKey != $parent' \
+      "$scratch/$role.json" >/dev/null 2>&1 || fail session
 done
 unset provider_token parent parent_secret
 recipient=$(jq -er .recipient "$authorization")
