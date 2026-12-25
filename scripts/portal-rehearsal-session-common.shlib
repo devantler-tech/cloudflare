@@ -144,8 +144,8 @@ rehearsal_session_request() {
     $bucket != platform-recovery-rehearsal &&
     $bucket != world-at-ruin-witness-discovery && $control == "$rehearsal_control_bucket" &&
     $run =~ ^[1-9][0-9]{6,15}$ ]] || return 1
-  # The temporary-credentials API takes a preset permission. It accepts a list of
-  # single actions only in sessions signed locally. The bucket lock keeps the
+  # Cloudflare documents a list of single actions only for sessions signed locally,
+  # so ask the temporary-credentials API for a preset permission. The bucket lock keeps the
   # writer from deleting or replacing a record.
   case "$mode" in
     writer) permission=object-read-write ;;

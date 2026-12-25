@@ -159,8 +159,11 @@ case "$method $url" in
       secret=$(printf %s fictional-provider-token-value | shasum -a 256)
       secret=${secret%% *}
     fi
-    jq -nc --arg id "$identity" --arg secret "$secret" '{success:true,errors:[],
-      result:{accessKeyId:("b"*32),secretAccessKey:$secret,sessionToken:($id*32)}}' >"$output"
+    token=$(printf "%032d" 0 | tr 0 "$identity")
+    if [[ ${ISSUER_SCENARIO:-} == same-secret ]]; then secret=$(printf "%064d" 0 | tr 0 c); fi
+    if [[ ${ISSUER_SCENARIO:-} == same-token ]]; then token=$(printf "%032d" 0 | tr 0 c); fi
+    jq -nc --arg token "$token" --arg secret "$secret" '{success:true,errors:[],
+      result:{accessKeyId:("b"*32),secretAccessKey:$secret,sessionToken:$token}}' >"$output"
     ;;
   *) exit 84 ;;
 esac
@@ -261,13 +264,16 @@ RUNNER_TEMP="$base/missing-digest" GITHUB_OUTPUT="$base/missing-digest-output" I
   expect_refusal authorization-digest bash scripts/issue-portal-rehearsal-sessions.sh admit
 [[ ! -s $base/missing-digest-output ]]
 
-# A session that holds the parent's own secret is not a scoped session.
-if CLOUDFLARE_API_TOKEN=fictional-provider-token-value ISSUER_SCENARIO=parent-secret \
-  bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/refusal.log" 2>&1; then
-  printf 'Expected refusal of the parent secret\n' >&2
-  exit 1
-fi
-grep -qx 'PORTAL_REHEARSAL_ISSUER=UNVERIFIED stage=session' "$base/refusal.log"
-[[ ! -e $RUNNER_TEMP/portal-rehearsal-sessions.age ]]
+# A session that holds the parent's own secret is not a scoped session, and the reader
+# must not share the writer's secret or token.
+for refusal in parent-secret:session same-secret:encrypted-output same-token:encrypted-output; do
+  if CLOUDFLARE_API_TOKEN=fictional-provider-token-value ISSUER_SCENARIO=${refusal%%:*} \
+    bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/refusal.log" 2>&1; then
+    printf 'Expected refusal of %s\n' "${refusal%%:*}" >&2
+    exit 1
+  fi
+  grep -qx "PORTAL_REHEARSAL_ISSUER=UNVERIFIED stage=${refusal#*:}" "$base/refusal.log"
+  [[ ! -e $RUNNER_TEMP/portal-rehearsal-sessions.age ]]
+done
 
 printf '%s\n' 'PASS: protected receipt and issuance, read-only scope verification, exact session privileges and run binding.'
