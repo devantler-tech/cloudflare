@@ -8,7 +8,8 @@ the [`platform`](https://github.com/devantler-tech/platform).
 - the `devantler.tech` zone, its settings and its bot management;
 - the apex DNS records, as `DNSRecord`s, and the zone's other records, as one
   external-dns `DNSEndpoint`; and
-- the R2 buckets and the account-removal journal's retention lock.
+- the R2 buckets, the account-removal journal's retention lock, the backup
+  bucket's expiry rules and the witness trial bucket's private development URL.
 
 Each release publishes `deploy/` as a signed artifact, and the platform's Flux
 applies it. Crossplane adopts each existing object, so nothing is recreated.
