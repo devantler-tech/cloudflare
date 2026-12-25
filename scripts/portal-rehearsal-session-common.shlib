@@ -137,22 +137,25 @@ rehearsal_authorization() {
 }
 
 rehearsal_session_request() {
-  local account=$1 bucket=$2 control=$3 parent=$4 run=$5 mode=$6 actions
+  local account=$1 bucket=$2 control=$3 parent=$4 run=$5 mode=$6 permission
   [[ $account =~ ^[a-f0-9]{32}$ && $parent =~ ^[a-f0-9]{32}$ &&
     $bucket =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ && $bucket != "$control" &&
     $bucket != cloudflare-bootstrap-state && $bucket != platform-recovery &&
     $bucket != platform-recovery-rehearsal &&
     $bucket != world-at-ruin-witness-discovery && $control == "$rehearsal_control_bucket" &&
     $run =~ ^[1-9][0-9]{6,15}$ ]] || return 1
+  # Cloudflare documents a list of single actions only for sessions signed locally,
+  # so ask the temporary-credentials API for a preset permission. The bucket lock keeps the
+  # writer from deleting or replacing a record.
   case "$mode" in
-    writer) actions='["GetObject","PutObject"]' ;;
-    reader) actions='["GetObject","ListObjectsV2"]' ;;
+    writer) permission=object-read-write ;;
+    reader) permission=object-read-only ;;
     *) return 1 ;;
   esac
-  jq -nc --arg parent "$parent" --arg bucket "$bucket" --arg run "$run" --argjson actions "$actions" \
+  jq -nc --arg parent "$parent" --arg bucket "$bucket" --arg run "$run" --arg permission "$permission" \
     --argjson ttl "$rehearsal_session_seconds" \
     '{parentAccessKeyId:$parent,bucket:$bucket,ttlSeconds:$ttl,
-      prefixes:["account-deletion/v1/portal-recovery-"+$run+"/"],actions:$actions}'
+      prefixes:["account-deletion/v1/portal-recovery-"+$run+"/"],permission:$permission}'
 }
 
 rehearsal_session_bundle() {
@@ -162,7 +165,7 @@ rehearsal_session_bundle() {
     --arg head "$GITHUB_SHA" --arg sha "$sha" --arg expires "$expires" \
     --arg account "$account" --arg journal "$journal" --arg control "$control" '
       $writer[0].result as $w | $reader[0].result as $r | $auth[0] as $a
-      | select($w.accessKeyId!=$r.accessKeyId and $w.secretAccessKey!=$r.secretAccessKey and $w.sessionToken!=$r.sessionToken)
+      | select($w.secretAccessKey!=$r.secretAccessKey and $w.sessionToken!=$r.sessionToken)
       | {schemaVersion:1,kind:"portal-rehearsal-journal-sessions",platformRun:$a.platformRun,platformHead:$a.platformHead,
         issuerRun:$a.issuerRun,issuerHead:$head,authorizationSha256:$sha,journalScopeSha256:$a.journalScopeSha256,
         controlScopeSha256:$a.controlScopeSha256,account:$account,bucket:$journal,controlBucket:$control,

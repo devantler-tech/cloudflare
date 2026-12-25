@@ -125,6 +125,9 @@ r2_api="$rehearsal_provider_api/accounts/$account/r2"
 rehearsal_provider_request "$provider_token" GET "$rehearsal_provider_api/accounts/$account/tokens/verify" "$scratch/parent.json" || fail parent
 parent=$(jq -er '.result | select(.status=="active") | .id | select(type=="string" and test("\\A[a-f0-9]{32}\\z"))' \
   "$scratch/parent.json" 2>/dev/null) || fail parent
+# Cloudflare can reuse the parent access key ID, so a session is told apart by its
+# secret. Cloudflare derives the parent's S3 secret from the API token.
+parent_secret=$(printf '%s' "$provider_token" | shasum -a 256) || fail parent
 
 # Use the earliest possible expiration across the two provider grants.
 expires=$(jq -nr --argjson ttl "$rehearsal_session_seconds" '(now|floor)+$ttl | todateiso8601') || fail expiry
@@ -133,10 +136,10 @@ for role in writer reader; do
     >"$scratch/request.json" || fail session-request
   rehearsal_provider_request "$provider_token" POST "$r2_api/temp-access-credentials" "$scratch/$role.json" "$scratch/request.json" eu || fail session
   backend_session "$scratch/$role.json" || fail session
-  jq -e --arg parent "$parent" '.result.accessKeyId != $parent' "$scratch/$role.json" >/dev/null 2>&1 ||
+  jq -e --arg parent "${parent_secret%% *}" '.result.secretAccessKey != $parent' "$scratch/$role.json" >/dev/null 2>&1 ||
     fail session
 done
-unset provider_token parent
+unset provider_token parent parent_secret
 recipient=$(jq -er .recipient "$authorization")
 rehearsal_session_bundle "$scratch/writer.json" "$scratch/reader.json" "$expires" "$authorization" \
   "$AUTHORIZATION_SHA256" "$account" "$journal_bucket" "$rehearsal_control_bucket" |
