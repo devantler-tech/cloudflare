@@ -9,7 +9,7 @@ the [`platform`](https://github.com/devantler-tech/platform).
 - the apex DNS records, as `DNSRecord`s, and the zone's other records, as one
   external-dns `DNSEndpoint`; and
 - the R2 buckets, the account-removal journal's retention lock, the backup
-  bucket's expiry rules and the witness trial bucket's private development URL.
+  bucket's expiry rules and the witness trial bucket's development URL, kept off.
 
 Each release publishes `deploy/` as a signed artifact, and the platform's Flux
 applies it. Crossplane adopts each existing object, so nothing is recreated.
@@ -36,6 +36,9 @@ from `main` after a confirmed dispatch:
 - **Verify portal rehearsal scopes** checks the scopes of the platform's
   restore rehearsal. **Issue portal rehearsal journal sessions** gives that
   rehearsal short-lived R2 sessions.
+- **Custody witness discovery trial** publishes, checks and removes two public
+  files for World at Ruin's trial. See the
+  [runbook](docs/runbooks/bootstrap-and-recovery.md#exercise-public-witness-discovery).
 
 ## Account removal journals
 

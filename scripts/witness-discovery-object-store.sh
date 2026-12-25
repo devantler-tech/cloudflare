@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# The protected trial job supplies a dedicated bucket-only parent credential.
+# Every call uses a new 15-minute session, minted from the repository's API
+# token the way the Stage recovery issuer does it, and limited to the witness
+# bucket. Sessions that write or read objects reach only the two trial files.
 set +x
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-# shellcheck source=scripts/r2-session-common.shlib
-source "$root/scripts/r2-session-common.shlib"
+# shellcheck source=scripts/portal-rehearsal-session-common.shlib
+source "$root/scripts/portal-rehearsal-session-common.shlib"
 
 stop() {
   printf 'WITNESS_DISCOVERY_OBJECTS=UNVERIFIED stage=%s\n' "$1" >&2
@@ -13,37 +15,33 @@ stop() {
 }
 
 mode=${1:-}
-account=${CLOUDFLARE_WITNESS_ACCOUNT_ID:-}
-parent=${CLOUDFLARE_WITNESS_ACCESS_KEY_ID:-}
 stamp=${WITNESS_RUN_STAMP:-}
 readonly bucket=world-at-ruin-witness-discovery
 readonly discovery_key=.well-known/openid-configuration jwks_key=keys
-[[ $account =~ ^[a-f0-9]{32}$ && $parent =~ ^[a-f0-9]{32}$ && $stamp =~ ^[1-9][0-9]{0,18}\.[1-9][0-9]{0,4}$ ]] || stop input
-account_digest=$(printf '%s' "$account" | shasum -a 256) || stop account
-[[ ${account_digest%% *} == "${WITNESS_ACCOUNT_SHA256:-}" ]] || stop account
+[[ $stamp =~ ^[1-9][0-9]{0,18}\.[1-9][0-9]{0,4}$ ]] || stop input
 case $mode in
   upload)
     [[ $# == 3 ]] || stop input
-    actions='["PutObject"]'
+    permission=object-read-write
     ;;
   cleanup)
     [[ $# == 1 ]] || stop input
-    actions='["HeadObject","DeleteObject"]'
+    permission=object-read-write
     ;;
   verify-staged)
     [[ $# == 3 ]] || stop input
-    actions='["GetObject"]'
+    permission=object-read-only
     ;;
   census | census-staged)
     [[ $# == 1 ]] || stop input
-    actions='["ListObjectsV2"]'
+    permission=object-read-only
     ;;
   *) stop input ;;
 esac
 
-parent_secret=${CLOUDFLARE_WITNESS_DISCOVERY_TOKEN:-}
-unset CLOUDFLARE_WITNESS_DISCOVERY_TOKEN
-[[ ${#parent_secret} -ge 20 && ${#parent_secret} -le 512 && $parent_secret =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop parent
+token=${CLOUDFLARE_API_TOKEN:-}
+unset CLOUDFLARE_API_TOKEN
+[[ ${#token} -ge 20 && ${#token} -le 512 && $token =~ ^[A-Za-z0-9._~+/-]+=*$ ]] || stop parent
 
 umask 077
 scratch=$(mktemp -d)
@@ -58,19 +56,22 @@ elif [[ $mode == census || $mode == census-staged ]]; then
     -o "$scratch/check-listing" "$root/scripts/check-native-workspace-list.go" >/dev/null 2>&1 || stop census-build
 fi
 
+# The parent credential is the API token itself: its token ID is its R2 access key.
+account=$(rehearsal_provider_account "$token" "$scratch") || stop account
+account_api="$rehearsal_provider_api/accounts/$account"
+rehearsal_provider_request "$token" GET "$account_api/tokens/verify" "$scratch/parent.json" || stop parent
+parent=$(jq -er '.result | select(.status == "active") | .id | select(test("^[a-f0-9]{32}$"))' \
+  "$scratch/parent.json") || stop parent
+# The API takes a permission; per-operation "actions" work only for sessions signed locally.
 jq -n --arg parent "$parent" --arg bucket "$bucket" --arg discovery "$discovery_key" --arg jwks "$jwks_key" \
-  --arg mode "$mode" --argjson actions "$actions" '
-    {parentAccessKeyId:$parent,bucket:$bucket,ttlSeconds:900,actions:$actions}
+  --arg mode "$mode" --arg permission "$permission" '
+    {parentAccessKeyId:$parent,bucket:$bucket,ttlSeconds:900,permission:$permission}
     | if ($mode == "census" or $mode == "census-staged") then . else .+{objects:[$discovery,$jwks]} end' \
   >"$scratch/grant.json"
+rehearsal_provider_request "$token" POST "$account_api/r2/temp-access-credentials" \
+  "$scratch/session.json" "$scratch/grant.json" || stop session
+unset token
 curl_limits=(--proto '=https' --noproxy '*' --max-redirs 0 --connect-timeout 8 --max-time 25 --max-filesize 32768 --silent)
-result=$(printf 'header = "Authorization: Bearer %s"\n' "$parent_secret" |
-  curl --disable --config - "${curl_limits[@]}" --request POST \
-    --header 'Content-Type: application/json' --data-binary "@$scratch/grant.json" \
-    --output "$scratch/session.json" --write-out '%{http_code}' \
-    --url "https://api.cloudflare.com/client/v4/accounts/$account/r2/temp-access-credentials" 2>/dev/null) || stop session
-unset parent_secret
-[[ $result == 200 ]] || stop session
 backend_session "$scratch/session.json" || stop session
 
 access=$(jq -er .result.accessKeyId "$scratch/session.json")

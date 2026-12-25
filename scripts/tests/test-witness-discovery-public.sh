@@ -47,9 +47,15 @@ case $FIXTURE_MODE in
       discovery.json) printf '404 text/plain' ;;
       jwks.json) printf '403 text/html' ;;
     esac ;;
+  closed) printf "401 text/html" ;;
   one-still-public)
     case $file in
       discovery.json) printf '404 text/plain' ;;
+      jwks.json) printf '200 application/json' ;;
+    esac ;;
+  half-closed)
+    case $file in
+      discovery.json) printf '401 text/html' ;;
       jwks.json) printf '200 application/json' ;;
     esac ;;
   outage) printf '503 text/html' ;;
@@ -82,6 +88,13 @@ probe published published "$issuer" "$scratch/discovery.json" "$scratch/jwks.jso
 requested_both
 probe retired retired "$issuer"
 requested_both
+probe closed closed "$issuer"
+requested_both
+reject retired closed "$issuer"
+reject closed retired "$issuer"
+reject half-closed closed "$issuer"
+requested_both
+reject outage closed "$issuer"
 reject wrong-body published "$issuer" "$scratch/discovery.json" "$scratch/jwks.json"
 reject wrong-mime published "$issuer" "$scratch/discovery.json" "$scratch/jwks.json"
 reject redirect published "$issuer" "$scratch/discovery.json" "$scratch/jwks.json"
@@ -93,4 +106,4 @@ reject published published "$issuer.example.invalid" "$scratch/discovery.json" "
 [[ ! -s $scratch/requests ]]
 reject published published "$issuer" "$scratch/discovery.json" "$scratch/missing.json"
 [[ ! -s $scratch/requests ]]
-printf '%s\n' 'PASS: exact public JSON bytes, both retired paths and network/outage refusals'
+printf '%s\n' 'PASS: exact public JSON bytes, both retired paths, the closed address and network/outage refusals'
