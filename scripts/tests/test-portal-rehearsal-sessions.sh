@@ -17,7 +17,11 @@ export GITHUB_WORKFLOW_REF=devantler-tech/cloudflare/.github/workflows/portal-re
 export GITHUB_RUN_ID=49112345679 PLATFORM_RUN=49112345678 GITHUB_SHA
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_EVENT_PATH="$base/event.json" GITHUB_OUTPUT="$base/outputs"
-export GH_TOKEN=github_pat_synthetic_rehearsal_read_access
+# GitHub App tokens come in two formats: short and opaque, and long with dots and hyphens.
+export ISSUER_OPAQUE_TOKEN ISSUER_LONG_TOKEN
+ISSUER_OPAQUE_TOKEN="ghs_$(printf "%036d" 0)"
+ISSUER_LONG_TOKEN="ghs_1025824_fictional.$(printf "%0300d" 0 | tr 0 a).signature-with_both"
+export GH_TOKEN=$ISSUER_LONG_TOKEN
 export ISSUER_PLATFORM_HEAD=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 export ISSUER_FIXTURE_ACCOUNT=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export ISSUER_FIXTURE_BUCKET=fictional-recovery-journal
@@ -83,7 +87,10 @@ platform=https://api.github.com/repos/devantler-tech/platform
 provider=https://api.cloudflare.com/client/v4
 r2="$provider/accounts/$ISSUER_FIXTURE_ACCOUNT/r2"
 if [[ $url == "$platform/"* ]]; then
-  [[ $configuration == 'header = "Authorization: Bearer github_pat_synthetic_rehearsal_read_access"' ]]
+  case "$configuration" in
+    "header = \"Authorization: Bearer $ISSUER_OPAQUE_TOKEN\"" | "header = \"Authorization: Bearer $ISSUER_LONG_TOKEN\"") ;;
+    *) exit 85 ;;
+  esac
 else
   [[ $url == "$provider/"* ]]
   [[ $configuration == 'header = "Authorization: Bearer fictional-provider-token-value"' ]]
@@ -121,7 +128,11 @@ case "$method $url" in
     ;;
   "GET $r2/buckets/$ISSUER_FIXTURE_BUCKET/lock")
     [[ $header == 'cf-r2-jurisdiction: eu' ]]
-    printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"account-removal-retention","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":2592000}}]}}' >"$output"
+    if [[ ${ISSUER_SCENARIO:-} == unlocked-journal ]]; then
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[]}}' >"$output"
+    else
+      printf '%s' '{"success":true,"errors":[],"result":{"rules":[{"id":"account-removal-retention","enabled":true,"prefix":"","condition":{"type":"Age","maxAgeSeconds":2592000}}]}}' >"$output"
+    fi
     ;;
   "GET $r2/buckets/$ISSUER_FIXTURE_BUCKET/lifecycle")
     [[ $header == 'cf-r2-jurisdiction: eu' ]]
@@ -145,16 +156,25 @@ case "$method $url" in
   "POST $r2/temp-access-credentials")
     [[ $header == 'cf-r2-jurisdiction: eu' && -f $request ]]
     jq -e --arg bucket "$ISSUER_FIXTURE_BUCKET" --arg run "$PLATFORM_RUN" '
-      keys==["actions","bucket","parentAccessKeyId","prefixes","ttlSeconds"] and
+      keys==["bucket","parentAccessKeyId","permission","prefixes","ttlSeconds"] and
       .parentAccessKeyId==("b"*32) and .bucket==$bucket and .ttlSeconds==900 and
       .prefixes==["account-deletion/v1/portal-recovery-"+$run+"/"]' "$request" >/dev/null
-    case "$(jq -c .actions "$request")" in
-      '["GetObject","PutObject"]') identity=c ;;
-      '["GetObject","ListObjectsV2"]') identity=d ;;
+    case "$(jq -r .permission "$request")" in
+      object-read-write) identity=c ;;
+      object-read-only) identity=d ;;
       *) exit 83 ;;
     esac
-    jq -nc --arg id "$identity" '{success:true,errors:[],
-      result:{accessKeyId:($id*32),secretAccessKey:($id*64),sessionToken:($id*32)}}' >"$output"
+    # The provider answers with the parent access key ID for every session.
+    secret=$(printf "%064d" 0 | tr 0 "$identity")
+    if [[ ${ISSUER_SCENARIO:-} == parent-secret ]]; then
+      secret=$(printf %s fictional-provider-token-value | shasum -a 256)
+      secret=${secret%% *}
+    fi
+    token=$(printf "%032d" 0 | tr 0 "$identity")
+    if [[ ${ISSUER_SCENARIO:-} == same-secret ]]; then secret=$(printf "%064d" 0 | tr 0 c); fi
+    if [[ ${ISSUER_SCENARIO:-} == same-token ]]; then token=$(printf "%032d" 0 | tr 0 c); fi
+    jq -nc --arg token "$token" --arg secret "$secret" '{success:true,errors:[],
+      result:{accessKeyId:("b"*32),secretAccessKey:$secret,sessionToken:$token}}' >"$output"
     ;;
   *) exit 84 ;;
 esac
@@ -178,7 +198,8 @@ export AUTHORIZATION_SHA256
 AUTHORIZATION_SHA256=$(sed -n 's/^sha256=//p' "$GITHUB_OUTPUT")
 export CLOUDFLARE_API_TOKEN=fictional-provider-token-value
 export CLOUDFLARE_PORTAL_JOURNAL_BUCKET="$ISSUER_FIXTURE_BUCKET"
-bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/issue.log"
+# Admission used the long format; issue with the opaque one.
+GH_TOKEN=$ISSUER_OPAQUE_TOKEN bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/issue.log"
 grep -qx 'PORTAL_REHEARSAL_ISSUER=VERIFIED' "$base/issue.log"
 age -d -i "$base/identity.key" "$RUNNER_TEMP/portal-rehearsal-sessions.age" |
   jq -e --arg run "$PLATFORM_RUN" --arg issuer "$GITHUB_RUN_ID" --arg head "$ISSUER_PLATFORM_HEAD" \
@@ -200,8 +221,13 @@ expect_refusal() {
   grep -qx "PORTAL_REHEARSAL_ISSUER=UNVERIFIED stage=$stage" "$base/refusal.log"
   [[ $(grep -c '^POST ' "$base/provider-calls") == 2 ]]
 }
+# The long format passes the token check here and stops at the finished output.
 expect_refusal issue-output bash scripts/issue-portal-rehearsal-sessions.sh issue
 mv "$RUNNER_TEMP/portal-rehearsal-sessions.age" "$base/verified.age"
+for token in github_pat_synthetic_rehearsal_read_access0123456789 ghs_short '' \
+  "$ISSUER_OPAQUE_TOKEN\"" "$ISSUER_OPAQUE_TOKEN"$'\nurl = x' "ghs_$(printf '%01021d' 0)"; do
+  GH_TOKEN=$token expect_refusal github-authorization bash scripts/issue-portal-rehearsal-sessions.sh issue
+done
 GITHUB_RUN_ID=49112345680 expect_refusal authorization bash scripts/issue-portal-rehearsal-sessions.sh issue
 AUTHORIZATION_SHA256=$(printf '%064d' 0) expect_refusal authorization bash scripts/issue-portal-rehearsal-sessions.sh issue
 ISSUER_SCENARIO=wrong-workflow expect_refusal platform-run bash scripts/issue-portal-rehearsal-sessions.sh issue
@@ -246,6 +272,7 @@ GITHUB_EVENT_PATH="$base/wrong-sender.json" expect_refusal dispatch bash scripts
   GITHUB_RUN_ATTEMPT=2 expect_scope_refusal dispatch
   RECEIPT_RECIPIENT=unbound expect_scope_refusal dispatch
   ISSUER_SCENARIO=public-control expect_scope_refusal control
+  ISSUER_SCENARIO=unlocked-journal expect_scope_refusal journal
 )
 
 unset CLOUDFLARE_API_TOKEN
@@ -254,5 +281,24 @@ mkdir "$base/missing-digest"
 RUNNER_TEMP="$base/missing-digest" GITHUB_OUTPUT="$base/missing-digest-output" ISSUER_SCENARIO=missing-digest \
   expect_refusal authorization-digest bash scripts/issue-portal-rehearsal-sessions.sh admit
 [[ ! -s $base/missing-digest-output ]]
+
+# The writer can delete, so the bucket lock protects the records. No session is
+# requested when either bucket is not protected as expected.
+for refusal in unlocked-journal:journal public-control:control; do
+  CLOUDFLARE_API_TOKEN=fictional-provider-token-value ISSUER_SCENARIO=${refusal%%:*} \
+    expect_refusal "${refusal#*:}" bash scripts/issue-portal-rehearsal-sessions.sh issue
+done
+
+# A session that holds the parent's own secret is not a scoped session, and the reader
+# must not share the writer's secret or token.
+for refusal in parent-secret:session same-secret:encrypted-output same-token:encrypted-output; do
+  if CLOUDFLARE_API_TOKEN=fictional-provider-token-value ISSUER_SCENARIO=${refusal%%:*} \
+    bash scripts/issue-portal-rehearsal-sessions.sh issue >"$base/refusal.log" 2>&1; then
+    printf 'Expected refusal of %s\n' "${refusal%%:*}" >&2
+    exit 1
+  fi
+  grep -qx "PORTAL_REHEARSAL_ISSUER=UNVERIFIED stage=${refusal#*:}" "$base/refusal.log"
+  [[ ! -e $RUNNER_TEMP/portal-rehearsal-sessions.age ]]
+done
 
 printf '%s\n' 'PASS: protected receipt and issuance, read-only scope verification, exact session privileges and run binding.'
