@@ -75,3 +75,24 @@ spec:
     name: ${CLOUDFLARE_PORTAL_JOURNAL_BUCKET}
     jurisdiction: eu
     storageClass: Standard
+---
+# World at Ruin's custody-witness trial publishes a sign-in discovery document
+# and its public keys here for the length of one run
+# (devantler-tech/cloudflare#122). The bucket is empty and private otherwise,
+# see r2-managed-domains.yaml.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2Bucket
+metadata:
+  name: world-at-ruin-witness-discovery
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    name: world-at-ruin-witness-discovery
+    jurisdiction: default
+    storageClass: Standard

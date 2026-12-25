@@ -1,0 +1,21 @@
+---
+# Whether a bucket is public at its r2.dev development URL. The witness trial's
+# bucket is the only one that may ever be, and only while a trial runs; between
+# trials it stays private. scripts/tests/test-deploy-journal-retention.sh refuses
+# a public URL on every other bucket.
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: R2ManagedDomain
+metadata:
+  name: world-at-ruin-witness-discovery
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    bucketName: world-at-ruin-witness-discovery
+    jurisdiction: default
+    enabled: false

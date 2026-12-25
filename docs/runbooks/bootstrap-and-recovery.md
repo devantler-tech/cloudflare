@@ -186,8 +186,8 @@ record what the lost bucket held as lost before calling the journal recovered.
 The public witness discovery trial is being redesigned on Crossplane in
 [#122](https://github.com/devantler-tech/cloudflare/issues/122) and
 [#124](https://github.com/devantler-tech/cloudflare/issues/124). Its OpenTofu
-workflow is gone. The private witness bucket and its development URL become
-`deploy/` resources.
+workflow is gone. The private witness bucket and its development URL are
+`deploy/` resources, and the URL is off between trials.
 
 The trial's building blocks stay:
 
