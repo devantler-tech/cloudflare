@@ -123,8 +123,8 @@ case $method in
   HEAD)
     if [[ $FIXTURE_MODE == absent && $key == jwks ]]; then printf 404; exit; fi
     # Only 404 means that the document is gone.
-    if [[ $FIXTURE_MODE == unclear-* && $key == discovery ]]; then
-      status=${FIXTURE_MODE#unclear-}
+    if [[ $FIXTURE_MODE == unclear-$key-* ]]; then
+      status=${FIXTURE_MODE##*-}
       [[ $status != network ]] || exit 28
       printf '%s' "$status"
       exit
@@ -169,11 +169,14 @@ run absent cleanup || {
 if run foreign cleanup; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nHEAD jwks\nDELETE jwks' ]]
 for unclear in 401 403 410 500 network; do
-  if run "unclear-$unclear" cleanup; then
-    printf 'Cleanup took %s for a removed document\n' "$unclear" >&2
-    exit 1
-  fi
-  [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nHEAD jwks\nDELETE jwks' ]]
+  for document in discovery jwks; do
+    if run "unclear-$document-$unclear" cleanup; then
+      printf 'Cleanup took %s for a removed %s document\n' "$unclear" "$document" >&2
+      exit 1
+    fi
+    grep -Fxq "HEAD $document" "$scratch/requests"
+    if grep -Fxq "DELETE $document" "$scratch/requests"; then exit 1; fi
+  done
 done
 if run undeleted cleanup; then exit 1; fi
 if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi

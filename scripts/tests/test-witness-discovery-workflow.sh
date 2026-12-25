@@ -9,8 +9,26 @@ scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 yq -o=json '.' "$workflow" >"$scratch/workflow.json"
 
+# The two steps whose result is the trial's proof are compared whole. A single added line
+# such as `set +e` would otherwise turn a failed check into a success.
+cat >"$scratch/cleanup" <<'STEP'
+result=0
+bash scripts/witness-discovery-object-store.sh cleanup || result=$?
+bash scripts/witness-discovery-object-store.sh census || result=$?
+bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER" || result=$?
+exit "$result"
+STEP
+cat >"$scratch/closed" <<'STEP'
+if ! bash scripts/witness-discovery-object-store.sh census; then
+  bash scripts/witness-discovery-object-store.sh cleanup
+  bash scripts/witness-discovery-object-store.sh census
+fi
+bash scripts/check-witness-discovery-public.sh closed "$WITNESS_ISSUER"
+STEP
+
 guarded() {
-  jq -e '
+  jq -e --rawfile cleanup "$scratch/cleanup" --rawfile closed "$scratch/closed" '
+    def text: rtrimstr("\n");
     # Every call to the two scripts that touch the bucket or the public address, in order.
     def calls: [.steps[].run // "" | split("\n")[]
       | select(test("witness-discovery-object-store|check-witness-discovery-public"))
@@ -51,12 +69,13 @@ guarded() {
       "witness-discovery-object-store.sh cleanup || result=$?",
       "witness-discovery-object-store.sh census || result=$?",
       "check-witness-discovery-public.sh retired \"$WITNESS_ISSUER\" || result=$?"]
-    and (.jobs.trial.steps[-1].run | endswith("exit \"$result\"\n") or endswith("exit \"$result\""))
-    and (.jobs.closed | calls) == [
-      "if ! bash scripts/witness-discovery-object-store.sh census; then",
-      "witness-discovery-object-store.sh cleanup",
-      "witness-discovery-object-store.sh census",
-      "check-witness-discovery-public.sh closed \"$WITNESS_ISSUER\""]
+    and (.jobs.trial.steps[-1].run | text) == ($cleanup | text)
+    and (.jobs.closed.steps[-1].run | text) == ($closed | text)
+    # Every step runs, and stops at its first error.
+    and .defaults == {run:{shell:"bash"}}
+    and ([.jobs[], .jobs[].steps[] | has("shell") or has("defaults")] | any | not)
+    and [.jobs[].steps[] | select(has("if")) | .name] == ["Remove this run'\''s documents and verify the empty bucket"]
+    and [.jobs[].steps[] | select(.id == "publish") | .name] == ["Publish exactly the two documents"]
     and .jobs.trial.steps[-1].if == "${{ always() && steps.publish.outcome != '\''skipped'\'' }}"
     and ([.jobs[].steps[] | select(.uses // "" | startswith("actions/checkout@")) | .with["persist-credentials"] == false] | all)
     and ([.jobs[].steps[].run // "" | contains("${{")] | any | not)
@@ -112,5 +131,15 @@ del(.jobs.closed.steps[0])
 (.jobs.trial.steps[] | select(.name | startswith("Verify both")).run) |= sub("bash scripts[^\n]*"; "")
 .jobs.trial.steps[-1].run |= sub("[^\n]*cleanup[^\n]*\n"; "")
 .jobs.trial.steps[-1].run |= sub("exit \"\\$result\""; "exit 0")
+.jobs.closed.steps[-1].if = "${{ false }}"
+(.jobs.trial.steps[] | select(.name | startswith("Verify both"))).if = "${{ false }}"
+.jobs.closed.steps[-1].run |= "set +e\n" + .
+.jobs.closed.steps[-1].run |= "exit 0\n" + .
+.jobs.closed.steps[-1].run += "exit 0\n"
+.jobs.trial.steps[-1].run |= sub("exit "; "result=0\nexit ")
+.jobs.closed.steps[-1].shell = "bash {0}"
+.jobs.closed.defaults.run.shell = "bash {0}"
+.defaults.run.shell = "bash {0}"
+del(.jobs.trial.steps[] | select(.id == "publish").id)
 MUTATIONS
 printf '%s\n' 'PASS: the witness trial workflow keeps its attempt, sender, credential and cleanup guards'

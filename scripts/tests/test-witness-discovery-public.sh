@@ -52,6 +52,7 @@ case $FIXTURE_MODE in
   # What an open address of an empty bucket answers.
   open-empty) printf '404 text/plain' ;;
   all-403) printf '403 text/html' ;;
+  all-410) printf '410 text/html' ;;
   one-still-public)
     case $file in
       discovery.json) printf '404 text/plain' ;;
@@ -99,6 +100,9 @@ probe open-empty retired "$issuer"
 reject open-empty closed "$issuer"
 probe all-403 retired "$issuer"
 reject all-403 closed "$issuer"
+reject all-410 closed "$issuer"
+reject redirect closed "$issuer"
+reject network closed "$issuer"
 reject closed retired "$issuer"
 reject half-closed closed "$issuer"
 requested_both
