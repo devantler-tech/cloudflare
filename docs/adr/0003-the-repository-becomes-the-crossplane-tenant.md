@@ -87,7 +87,9 @@ manages the tokens.
 ## Bootstrap and recovery
 
 - **The provider's own token** is minted by hand by the account owner, read-only, and its value
-  put in OpenBao; the provider then adopts it by name like every other token. It is the only
+  put in OpenBao. It is a user token, so no `AccountToken` can adopt or observe it: that kind
+  finds only account tokens. (Changed on 2026-12-25 from "the provider then adopts it by name
+  like every other token".) It is the only
   credential that has to exist before the provider can work. Read-only is decision 6 enforced
   by the credential: Crossplane cannot write anything while OpenTofu still can. The account
   owner widens it to the edit permissions by hand when the OpenTofu apply workflows are gone,
