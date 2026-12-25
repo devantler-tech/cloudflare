@@ -122,13 +122,20 @@ case $method in
     if [[ $FIXTURE_MODE == collision && $key == discovery ]]; then printf 412; else printf 200; fi ;;
   HEAD)
     if [[ $FIXTURE_MODE == absent && $key == jwks ]]; then printf 404; exit; fi
+    # Only 404 means that the document is gone.
+    if [[ $FIXTURE_MODE == unclear-* && $key == discovery ]]; then
+      status=${FIXTURE_MODE#unclear-}
+      [[ $status != network ]] || exit 28
+      printf '%s' "$status"
+      exit
+    fi
     if [[ $FIXTURE_MODE == foreign && $key == discovery ]]; then
       printf 'X-Amz-Meta-Witness-Run: 7654321.1 foreign\r\n' > "$dump"
     else
       printf 'X-Amz-Meta-Witness-Run: 7654321.1\r\n' > "$dump"
     fi
     printf 200 ;;
-  DELETE) printf 204 ;;
+  DELETE) if [[ $FIXTURE_MODE == undeleted ]]; then printf 403; else printf 204; fi ;;
   *) exit 90 ;;
 esac
 CURL
@@ -161,6 +168,14 @@ run absent cleanup || {
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nDELETE discovery\nHEAD jwks' ]]
 if run foreign cleanup; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nHEAD jwks\nDELETE jwks' ]]
+for unclear in 401 403 410 500 network; do
+  if run "unclear-$unclear" cleanup; then
+    printf 'Cleanup took %s for a removed document\n' "$unclear" >&2
+    exit 1
+  fi
+  [[ $(cat "$scratch/requests") == $'issue\nHEAD discovery\nHEAD jwks\nDELETE jwks' ]]
+done
+if run undeleted cleanup; then exit 1; fi
 if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery' ]]
 if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 1; fi

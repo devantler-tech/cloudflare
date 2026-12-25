@@ -11,14 +11,17 @@ yq -o=json '.' "$workflow" >"$scratch/workflow.json"
 
 guarded() {
   jq -e '
+    # Every call to the two scripts that touch the bucket or the public address, in order.
+    def calls: [.steps[].run // "" | split("\n")[]
+      | select(test("witness-discovery-object-store|check-witness-discovery-public"))
+      | gsub("^ +| +$"; "") | sub("^bash scripts/"; "")];
     def secret_steps: [.steps[] | select(tostring | contains("secrets.")) | .name];
     (.on | keys) == ["workflow_dispatch"]
     and .permissions == {contents:"read"}
     and ([.jobs[] | has("permissions")] | any | not)
     and (.env == null) and ([.jobs[].env // {} | tostring | contains("secrets.")] | any | not)
     and (.jobs | keys) == ["closed","fixture","origin","trial"]
-    and (.jobs.origin.if | contains("github.run_attempt == 1"))
-    and ([.jobs.fixture, .jobs.trial, .jobs.closed | .steps[0] == {
+    and ([.jobs[] | .steps[0] == {
       name:"Refuse a re-run", run:"[[ \"$GITHUB_RUN_ATTEMPT\" == 1 ]]"}] | all)
     and ([.jobs[], .jobs[].steps[] | has("continue-on-error")] | any | not)
     and ([.jobs[].if | contains("||")] | any | not)
@@ -38,6 +41,22 @@ guarded() {
       "Require an empty bucket and no public documents",
       "Publish exactly the two documents",
       "Remove this run'\''s documents and verify the empty bucket"]
+    and (.jobs.trial | calls) == [
+      "witness-discovery-object-store.sh census",
+      "check-witness-discovery-public.sh retired \"$WITNESS_ISSUER\"",
+      "witness-discovery-object-store.sh upload \"$WITNESS_ISSUER\" \"$bundle\"",
+      "witness-discovery-object-store.sh census-staged",
+      "witness-discovery-object-store.sh verify-staged \"$WITNESS_ISSUER\" \"$bundle\"",
+      "check-witness-discovery-public.sh published \"$WITNESS_ISSUER\" \"$output/discovery.json\" \"$output/jwks.json\"",
+      "witness-discovery-object-store.sh cleanup || result=$?",
+      "witness-discovery-object-store.sh census || result=$?",
+      "check-witness-discovery-public.sh retired \"$WITNESS_ISSUER\" || result=$?"]
+    and (.jobs.trial.steps[-1].run | endswith("exit \"$result\"\n") or endswith("exit \"$result\""))
+    and (.jobs.closed | calls) == [
+      "if ! bash scripts/witness-discovery-object-store.sh census; then",
+      "witness-discovery-object-store.sh cleanup",
+      "witness-discovery-object-store.sh census",
+      "check-witness-discovery-public.sh closed \"$WITNESS_ISSUER\""]
     and .jobs.trial.steps[-1].if == "${{ always() && steps.publish.outcome != '\''skipped'\'' }}"
     and ([.jobs[].steps[] | select(.uses // "" | startswith("actions/checkout@")) | .with["persist-credentials"] == false] | all)
     and ([.jobs[].steps[].run // "" | contains("${{")] | any | not)
@@ -60,7 +79,7 @@ while IFS= read -r mutation; do
     exit 1
   fi
 done <<'MUTATIONS'
-.jobs.origin.if |= sub("github.run_attempt == 1 && "; "")
+del(.jobs.origin.steps[0])
 del(.jobs.fixture.steps[0])
 del(.jobs.trial.steps[0])
 del(.jobs.closed.steps[0])
@@ -86,5 +105,12 @@ del(.jobs.closed.steps[0])
 .jobs.trial.steps[-1].if = "${{ success() }}"
 .jobs.trial.steps[1].with["persist-credentials"] = true
 .jobs.closed.steps[-1].run += "echo ${{ inputs.trial_run }}"
+.jobs.closed.steps[-1].run |= sub("bash scripts/check-witness-discovery-public.sh closed[^\n]*"; "")
+.jobs.closed.steps[-1].run |= sub("public.sh closed"; "public.sh retired")
+(.jobs.trial.steps[] | select(.name | startswith("Require an empty")).run) |= sub("[^\n]*census\n"; "")
+(.jobs.trial.steps[] | select(.name | startswith("Require an empty")).run) |= sub("[^\n]*retired[^\n]*"; "")
+(.jobs.trial.steps[] | select(.name | startswith("Verify both")).run) |= sub("bash scripts[^\n]*"; "")
+.jobs.trial.steps[-1].run |= sub("[^\n]*cleanup[^\n]*\n"; "")
+.jobs.trial.steps[-1].run |= sub("exit \"\\$result\""; "exit 0")
 MUTATIONS
 printf '%s\n' 'PASS: the witness trial workflow keeps its attempt, sender, credential and cleanup guards'

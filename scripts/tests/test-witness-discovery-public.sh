@@ -12,6 +12,7 @@ printf '%s\n' '{"keys":[{"kty":"RSA","kid":"fixture","e":"AQAB","n":"AQID"}]}' >
 cat >"$scratch/bin/curl" <<'CURL'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ -z ${CLOUDFLARE_API_TOKEN+x} ]] || exit 87
 [[ $1 == --disable ]]
 output= url= transfer=
 while (( $# )); do
@@ -48,6 +49,9 @@ case $FIXTURE_MODE in
       jwks.json) printf '403 text/html' ;;
     esac ;;
   closed) printf "401 text/html" ;;
+  # What an open address of an empty bucket answers.
+  open-empty) printf '404 text/plain' ;;
+  all-403) printf '403 text/html' ;;
   one-still-public)
     case $file in
       discovery.json) printf '404 text/plain' ;;
@@ -69,7 +73,7 @@ probe() {
   local scenario=$1
   shift
   : >"$scratch/requests"
-  FIXTURE_MODE=$scenario FIXTURE_DIR=$scratch FIXTURE_ISSUER=$issuer PATH="$scratch/bin:$PATH" \
+  CLOUDFLARE_API_TOKEN=fixture-token FIXTURE_MODE=$scenario FIXTURE_DIR=$scratch FIXTURE_ISSUER=$issuer PATH="$scratch/bin:$PATH" \
     bash "$root/scripts/check-witness-discovery-public.sh" "$@" >"$scratch/out" 2>"$scratch/error"
 }
 
@@ -91,6 +95,10 @@ requested_both
 probe closed closed "$issuer"
 requested_both
 reject retired closed "$issuer"
+probe open-empty retired "$issuer"
+reject open-empty closed "$issuer"
+probe all-403 retired "$issuer"
+reject all-403 closed "$issuer"
 reject closed retired "$issuer"
 reject half-closed closed "$issuer"
 requested_both
