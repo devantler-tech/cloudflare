@@ -183,28 +183,29 @@ record what the lost bucket held as lost before calling the journal recovered.
 
 ## Exercise public witness discovery
 
-The public witness discovery trial is being redesigned on Crossplane in
-[#122](https://github.com/devantler-tech/cloudflare/issues/122) and
-[#124](https://github.com/devantler-tech/cloudflare/issues/124). Its OpenTofu
-workflow is gone. The private witness bucket and its development URL are
-`deploy/` resources, and the URL is off between trials.
+The custody-witness trial of World at Ruin needs two small files on a public
+HTTPS address: the SPIRE discovery document and its public keys. The bucket
+`world-at-ruin-witness-discovery` and its development URL are `deploy/`
+resources, and the URL is off between trials
+([#122](https://github.com/devantler-tech/cloudflare/issues/122)). Only a
+`deploy/` change opens or closes it, never the workflow:
 
-The trial's building blocks stay:
+1. Merge a change that sets `enabled: true` in `deploy/r2-managed-domains.yaml`,
+   release it, and wait until the platform reports the resource as public. The
+   bucket is empty, so nothing is readable yet.
+2. Dispatch **Custody witness discovery trial** from `main` with mode `trial` and
+   the typed confirmation. It builds the public files on a separate runner,
+   requires an empty bucket, publishes the two files, compares both public
+   responses with them, removes the files and checks that they are gone.
+3. Merge the change back to `enabled: false` and release it, also when the trial
+   failed.
+4. Dispatch the workflow with mode `closed` and the trial's run ID. It requires
+   the URL to be off, removes anything an interrupted trial left behind, and
+   checks that the bucket is empty and neither file can be read.
 
-- `scripts/build-witness-discovery-artifact.sh` builds the public-only export
-  on a credential-free runner. `scripts/validate-witness-discovery-artifact.sh`
-  admits only the export that the isolated witness fixture produced.
-- `scripts/witness-discovery-object-store.sh` stages and removes the two
-  objects with short-lived grants from a dedicated bucket-only parent
-  credential.
-- `scripts/check-witness-discovery-public.sh` checks the two fixed discovery
-  paths from a runner without write credentials.
-- `scripts/read-witness-managed-origin.sh` reads the bucket's development URL
-  and its visibility back from Cloudflare. It runs only from
-  `witness-discovery-trial.yaml`, which the redesign brings back, so nothing can
-  run it until then.
-- `scripts/check-native-workspace-list.go` checks that a bucket listing is
-  complete and holds exactly the expected objects.
+The workflow needs no stored storage credential. Each storage request uses a new
+15-minute session for this bucket only, minted from the repository's API token,
+and sessions that read or write files reach only those two.
 
 ## The Crossplane provider's token
 

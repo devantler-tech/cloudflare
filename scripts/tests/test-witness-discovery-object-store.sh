@@ -18,7 +18,7 @@ set -euo pipefail
 [[ $1 == --disable && $2 == --config && $3 == - ]]
 config=$(cat)
 shift 3
-[[ -z ${CLOUDFLARE_WITNESS_DISCOVERY_TOKEN+x} ]]
+[[ -z ${CLOUDFLARE_API_TOKEN+x} ]]
 declare -a headers=() query=()
 method= url= output= body= dump=
 while (( $# )); do
@@ -29,7 +29,7 @@ while (( $# )); do
     --connect-timeout|--max-time|--max-filesize|--write-out) shift 2 ;;
     --data-urlencode) query+=("$2"); shift 2 ;;
     --get) method=GET; shift ;;
-    --silent) shift ;;
+    --silent|--fail) shift ;;
     --aws-sigv4) [[ $2 == aws:amz:auto:s3 ]]; shift 2 ;;
     --request) method=$2; shift 2 ;;
     --head) method=HEAD; shift ;;
@@ -41,24 +41,37 @@ while (( $# )); do
     *) exit 88 ;;
   esac
 done
+case $url in
+  'https://api.cloudflare.com/client/v4/zones?name=devantler.tech&per_page=50')
+    [[ $method == GET && $config == 'header = "Authorization: Bearer fixture-cloudflare-api-token"' ]]
+    name=devantler.tech
+    [[ $FIXTURE_MODE != wrong-zone ]] || name=example.invalid
+    jq -cn --arg name "$name" --arg account "$FIXTURE_ACCOUNT" '{success:true,errors:[],
+      result_info:{total_count:1,total_pages:1},result:[{name:$name,status:"active",account:{id:$account}}]}' > "$output"
+    exit ;;
+  "https://api.cloudflare.com/client/v4/accounts/$FIXTURE_ACCOUNT/tokens/verify")
+    [[ $method == GET && $config == 'header = "Authorization: Bearer fixture-cloudflare-api-token"' ]]
+    status=active
+    [[ $FIXTURE_MODE != expired-token ]] || status=expired
+    jq -cn --arg id "$FIXTURE_PARENT" --arg status "$status" '{success:true,errors:[],result:{id:$id,status:$status}}' > "$output"
+    exit ;;
+esac
 if [[ $url == "https://api.cloudflare.com/client/v4/accounts/$FIXTURE_ACCOUNT/r2/temp-access-credentials" ]]; then
-  [[ $method == POST && $config == 'header = "Authorization: Bearer fixture-r2-parent-credential"' ]]
+  [[ $method == POST && $config == 'header = "Authorization: Bearer fixture-cloudflare-api-token"' ]]
   jq -e --arg mode "$FIXTURE_MODE" --arg parent "$FIXTURE_PARENT" '
     .bucket=="world-at-ruin-witness-discovery" and .parentAccessKeyId==$parent and .ttlSeconds==900
     and (if $mode=="empty" or $mode=="occupied" or $mode=="truncated" or $mode=="incomplete" or
              $mode=="staged" or $mode=="extra" then
-      keys==["actions","bucket","parentAccessKeyId","ttlSeconds"] and .actions==["ListObjectsV2"]
+      keys==["bucket","parentAccessKeyId","permission","ttlSeconds"] and .permission=="object-read-only"
     else
-      keys==["actions","bucket","objects","parentAccessKeyId","ttlSeconds"]
+      keys==["bucket","objects","parentAccessKeyId","permission","ttlSeconds"]
       and .objects==[".well-known/openid-configuration","keys"]
-      and .actions==(if $mode=="upload" or $mode=="collision" then ["PutObject"]
-        elif $mode=="verified" or $mode=="wrong-bytes" or $mode=="wrong-mime" then ["GetObject"]
-        else ["HeadObject","DeleteObject"] end)
+      and .permission==(if $mode=="verified" or $mode=="wrong-bytes" or $mode=="wrong-mime" then "object-read-only"
+        else "object-read-write" end)
     end)
   ' "$body" >/dev/null
   printf 'issue\n' >> "$FIXTURE_DIR/requests"
   jq -cn '{success:true,result:{accessKeyId:("b"*32),secretAccessKey:("c"*64),sessionToken:("d"*32)}}' > "$output"
-  printf 200
   exit
 fi
 [[ $config == *'header = "x-amz-security-token: dddddddddddddddddddddddddddddddd"'* ]]
@@ -126,13 +139,8 @@ run() {
   shift
   : >"$scratch/requests"
   local account=11111111111111111111111111111111 parent=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  local digest
-  digest=$(printf '%s' "$account" | shasum -a 256)
-  if [[ $scenario == wrong-account ]]; then digest='not the checkpoint account'; fi
   FIXTURE_MODE=$scenario FIXTURE_DIR=$scratch FIXTURE_ACCOUNT=$account FIXTURE_PARENT=$parent \
-    CLOUDFLARE_WITNESS_ACCOUNT_ID=$account CLOUDFLARE_WITNESS_ACCESS_KEY_ID=$parent \
-    WITNESS_ACCOUNT_SHA256=${digest%% *} \
-    CLOUDFLARE_WITNESS_DISCOVERY_TOKEN=fixture-r2-parent-credential WITNESS_RUN_STAMP=7654321.1 \
+    CLOUDFLARE_API_TOKEN="${FIXTURE_TOKEN:-fixture-cloudflare-api-token}" WITNESS_RUN_STAMP=7654321.1 \
     PATH="$scratch/bin:$PATH" bash "$root/scripts/witness-discovery-object-store.sh" "$@" >"$scratch/out" 2>"$scratch/error"
 }
 
@@ -157,7 +165,12 @@ if run collision upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ $(cat "$scratch/requests") == $'issue\nPUT discovery' ]]
 if run upload upload "$issuer.example.invalid" "$scratch/valid.json"; then exit 1; fi
 [[ ! -s $scratch/requests ]]
-if run wrong-account upload "$issuer" "$scratch/valid.json"; then exit 1; fi
+for scenario in wrong-zone expired-token; do
+  if run "$scenario" upload "$issuer" "$scratch/valid.json"; then exit 1; fi
+  [[ ! -s $scratch/requests ]]
+done
+grep -Fxq 'WITNESS_DISCOVERY_OBJECTS=UNVERIFIED stage=parent' "$scratch/error"
+if FIXTURE_TOKEN='not a token' run upload upload "$issuer" "$scratch/valid.json"; then exit 1; fi
 [[ ! -s $scratch/requests ]]
 run empty census || {
   cat "$scratch/error" >&2

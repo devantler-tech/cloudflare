@@ -10,8 +10,10 @@ The devantler-tech Cloudflare account as a Crossplane GitOps platform tenant
 ([ADR 0003](docs/adr/0003-the-repository-becomes-the-crossplane-tenant.md)).
 `deploy/` holds what the platform applies: the zone's DNS records as an
 external-dns `DNSEndpoint`, and `provider-cloudflare` managed resources for the
-zone, its settings, the apex records, the R2 buckets and the journal's
-retention lock. Each object came to `deploy/` by adoption, never by recreation.
+zone, its settings, the apex records, the R2 buckets, the journal's retention
+lock, the backup bucket's expiry rules and the witness trial bucket's development
+URL. Each object that already existed came to `deploy/` by adoption, never by
+recreation.
 OpenTofu is gone. Crossplane observes, creates and updates; it never deletes
 (ADR 0003, decision 4). The zone only observes.
 Never write a zone or account ID, a token scope or an IP condition into

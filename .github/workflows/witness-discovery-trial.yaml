@@ -1,0 +1,210 @@
+---
+name: Custody witness discovery trial
+
+"on":
+  # checkov:skip=CKV_GHA_7:The mode and the run to close select a fixed path; the confirmation binds a deliberate dispatch.
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run the trial while the URL is open, or confirm that everything is closed after it
+        type: choice
+        required: true
+        options: [trial, closed]
+      trial_run:
+        description: "Only for closed: the trial run whose documents must be gone"
+        type: string
+        required: false
+      confirmation:
+        description: Type RUN_WITNESS_DISCOVERY
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: witness-discovery-trial
+  cancel-in-progress: false
+
+jobs:
+  # The deploy/ change that opens or closes the development URL comes first, so
+  # this workflow only reads the setting and never changes it.
+  origin:
+    name: Verify the dispatch and the managed origin
+    if: >-
+      github.repository == 'devantler-tech/cloudflare' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.run_attempt == 1 && github.event.sender.type == 'User' &&
+      github.event.sender.login == 'devantler' && github.event.sender.id == 26203420 &&
+      inputs.confirmation == 'RUN_WITNESS_DISCOVERY'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      issuer: ${{ steps.origin.outputs.issuer }}
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the URL to be open for a trial and off afterwards
+        id: origin
+        env:
+          MODE: ${{ inputs.mode }}
+          TRIAL_RUN: ${{ inputs.trial_run }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          case "$MODE" in
+            trial) [[ -z "$TRIAL_RUN" ]]; visibility=public ;;
+            closed) [[ "$TRIAL_RUN" =~ ^[1-9][0-9]{5,15}$ ]]; visibility=private ;;
+            *) exit 1 ;;
+          esac
+          issuer=$(bash scripts/read-witness-managed-origin.sh "$visibility")
+          printf 'issuer=%s\n' "$issuer" >> "$GITHUB_OUTPUT"
+
+  fixture:
+    name: Build the public witness documents on a separate runner
+    needs: origin
+    if: ${{ inputs.mode == 'trial' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      public_bundle: ${{ steps.bundle.outputs.public_bundle }}
+    env:
+      WITNESS_ISSUER: ${{ needs.origin.outputs.issuer }}
+      # The merge commit of devantler-tech/world-at-ruin#1804 on its main branch.
+      WITNESS_PRODUCT_SHA: d5ad77ed94d7025e31a0fbe9a9dfb3b1a71cbb65
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require the fixture revision to be on protected main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --hostname github.com "repos/devantler-tech/world-at-ruin/compare/$WITNESS_PRODUCT_SHA...main" |
+            jq -e --arg sha "$WITNESS_PRODUCT_SHA" '
+              (.status=="identical" or .status=="ahead") and .merge_base_commit.sha==$sha
+              and .merge_base_commit.commit.verification.verified==true
+            ' >/dev/null
+      - name: Check out the reviewed fixture
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: devantler-tech/world-at-ruin
+          ref: ${{ env.WITNESS_PRODUCT_SHA }}
+          path: witness-product
+          persist-credentials: false
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build and verify the isolated public package
+        id: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -m 700 "$RUNNER_TEMP/witness-files"
+          output="$RUNNER_TEMP/witness-files/bundle.json"
+          bash scripts/build-witness-discovery-artifact.sh witness-product "$WITNESS_PRODUCT_SHA" "$WITNESS_ISSUER" "$output"
+          encoded=$(base64 --wrap=0 "$output")
+          [[ ${#encoded} -le 43692 ]]
+          printf 'public_bundle=%s\n' "$encoded" >> "$GITHUB_OUTPUT"
+
+  trial:
+    name: Publish, check and remove the public discovery documents
+    needs: [origin, fixture]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WITNESS_ISSUER: ${{ needs.origin.outputs.issuer }}
+      WITNESS_RUN_STAMP: ${{ github.run_id }}.${{ github.run_attempt }}
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Revalidate the public bundle on this runner
+        env:
+          PUBLIC_BUNDLE: ${{ needs.fixture.outputs.public_bundle }}
+        run: |
+          [[ ${#PUBLIC_BUNDLE} -le 43692 && "$PUBLIC_BUNDLE" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]
+          mkdir -m 700 "$RUNNER_TEMP/witness-files"
+          output="$RUNNER_TEMP/witness-files"
+          printf '%s' "$PUBLIC_BUNDLE" | base64 --decode > "$output/input.json"
+          bash scripts/validate-witness-discovery-artifact.sh "$WITNESS_ISSUER" "$output/input.json" > "$output/bundle.json"
+          jq -c .discovery "$output/bundle.json" > "$output/discovery.json"
+          jq -c .jwks "$output/bundle.json" > "$output/jwks.json"
+      - name: Require an empty bucket and no public documents
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          bash scripts/witness-discovery-object-store.sh census
+          bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER"
+      - name: Publish exactly the two documents
+        id: publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          bundle="$RUNNER_TEMP/witness-files/bundle.json"
+          bash scripts/witness-discovery-object-store.sh upload "$WITNESS_ISSUER" "$bundle"
+          bash scripts/witness-discovery-object-store.sh census-staged
+          bash scripts/witness-discovery-object-store.sh verify-staged "$WITNESS_ISSUER" "$bundle"
+      - name: Verify both public HTTPS responses
+        run: |
+          output="$RUNNER_TEMP/witness-files"
+          bash scripts/check-witness-discovery-public.sh published "$WITNESS_ISSUER" "$output/discovery.json" "$output/jwks.json"
+      - name: Remove this run's documents and verify the empty bucket
+        if: ${{ always() && steps.publish.outcome != 'skipped' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          result=0
+          bash scripts/witness-discovery-object-store.sh cleanup || result=$?
+          bash scripts/witness-discovery-object-store.sh census || result=$?
+          bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER" || result=$?
+          exit "$result"
+
+  closed:
+    name: Confirm that the URL is off and the documents are gone
+    needs: origin
+    if: ${{ inputs.mode == 'closed' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      WITNESS_ISSUER: ${{ needs.origin.outputs.issuer }}
+      WITNESS_RUN_STAMP: ${{ inputs.trial_run }}.1
+    steps:
+      - name: Check out protected main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # An interrupted trial can leave its documents behind. The cleanup removes
+      # only documents that carry that run's stamp, and passes when none are left.
+      - name: Remove any leftovers of the trial run and check from outside
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          bash scripts/witness-discovery-object-store.sh cleanup
+          bash scripts/witness-discovery-object-store.sh census
+          bash scripts/check-witness-discovery-public.sh retired "$WITNESS_ISSUER"
