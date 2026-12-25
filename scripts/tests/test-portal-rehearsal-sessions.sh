@@ -18,8 +18,8 @@ export GITHUB_RUN_ID=49112345679 PLATFORM_RUN=49112345678 GITHUB_SHA
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_EVENT_PATH="$base/event.json" GITHUB_OUTPUT="$base/outputs"
 # GitHub App tokens come in two formats: short and opaque, and long with dots and hyphens.
-export ISSUER_OPAQUE_TOKEN=ghs_SyntheticRehearsalReadAccess0123456789
-export ISSUER_LONG_TOKEN
+export ISSUER_OPAQUE_TOKEN ISSUER_LONG_TOKEN
+ISSUER_OPAQUE_TOKEN="ghs_$(printf "%036d" 0)"
 ISSUER_LONG_TOKEN="ghs_1025824_fictional.$(printf "%0300d" 0 | tr 0 a).signature-with_both"
 export GH_TOKEN=$ISSUER_LONG_TOKEN
 export ISSUER_PLATFORM_HEAD=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
