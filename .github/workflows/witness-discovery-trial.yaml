@@ -33,8 +33,9 @@ concurrency:
 jobs:
   # The deploy/ change that opens or closes the development URL comes first, so
   # this workflow only reads the setting and never changes it.
-  # Every job runs only in the first attempt. A re-run of one job would skip the checks in
-  # `origin` and give the documents a stamp that `closed` does not clean up.
+  # Every job works only in the first attempt. A re-run of one job would skip the checks in
+  # `origin` and give the documents a stamp that `closed` does not clean up. The other jobs
+  # fail on a re-run, because GitHub shows a skipped job as a success.
   origin:
     name: Verify the dispatch and the managed origin
     if: >-
@@ -73,7 +74,7 @@ jobs:
   fixture:
     name: Build the public witness documents on a separate runner
     needs: origin
-    if: ${{ github.run_attempt == 1 && inputs.mode == 'trial' }}
+    if: ${{ inputs.mode == 'trial' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -83,6 +84,8 @@ jobs:
       # The merge commit of devantler-tech/world-at-ruin#1804 on its main branch.
       WITNESS_PRODUCT_SHA: d5ad77ed94d7025e31a0fbe9a9dfb3b1a71cbb65
     steps:
+      - name: Refuse a re-run
+        run: '[[ "$GITHUB_RUN_ATTEMPT" == 1 ]]'
       - name: Check out protected main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -124,13 +127,15 @@ jobs:
   trial:
     name: Publish, check and remove the public discovery documents
     needs: [origin, fixture]
-    if: ${{ github.run_attempt == 1 && inputs.mode == 'trial' }}
+    if: ${{ inputs.mode == 'trial' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       WITNESS_ISSUER: ${{ needs.origin.outputs.issuer }}
       WITNESS_RUN_STAMP: ${{ github.run_id }}.${{ github.run_attempt }}
     steps:
+      - name: Refuse a re-run
+        run: '[[ "$GITHUB_RUN_ATTEMPT" == 1 ]]'
       - name: Check out protected main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,13 +190,15 @@ jobs:
   closed:
     name: Confirm that the URL is off and the documents are gone
     needs: origin
-    if: ${{ github.run_attempt == 1 && inputs.mode == 'closed' }}
+    if: ${{ inputs.mode == 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       WITNESS_ISSUER: ${{ needs.origin.outputs.issuer }}
       WITNESS_RUN_STAMP: ${{ inputs.trial_run }}.1
     steps:
+      - name: Refuse a re-run
+        run: '[[ "$GITHUB_RUN_ATTEMPT" == 1 ]]'
       - name: Check out protected main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
