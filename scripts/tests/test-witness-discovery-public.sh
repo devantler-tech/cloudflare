@@ -63,7 +63,7 @@ case $FIXTURE_MODE in
       discovery.json) printf '401 text/html' ;;
       jwks.json) printf '200 application/json' ;;
     esac ;;
-  outage) printf '503 text/html' ;;
+  status-*) printf '%s text/html' "${FIXTURE_MODE#status-}" ;;
   network) exit 28 ;;
   *) exit 90 ;;
 esac
@@ -106,13 +106,15 @@ reject network closed "$issuer"
 reject closed retired "$issuer"
 reject half-closed closed "$issuer"
 requested_both
-reject outage closed "$issuer"
+for unclear in 200 204 301 400 405 429 500 502 503; do
+  reject "status-$unclear" closed "$issuer"
+  reject "status-$unclear" retired "$issuer"
+done
 reject wrong-body published "$issuer" "$scratch/discovery.json" "$scratch/jwks.json"
 reject wrong-mime published "$issuer" "$scratch/discovery.json" "$scratch/jwks.json"
 reject redirect published "$issuer" "$scratch/discovery.json" "$scratch/jwks.json"
 reject one-still-public retired "$issuer"
 requested_both
-reject outage retired "$issuer"
 reject network retired "$issuer"
 reject published published "$issuer.example.invalid" "$scratch/discovery.json" "$scratch/jwks.json"
 [[ ! -s $scratch/requests ]]

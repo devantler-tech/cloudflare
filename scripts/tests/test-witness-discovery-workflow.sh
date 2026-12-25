@@ -39,11 +39,11 @@ STEPS
 
 guarded() {
   jq -e --rawfile steps "$scratch/steps" '
-    def secret_steps: [.steps[] | select(tostring | contains("secrets.")) | .name];
+    def secret_steps: [.steps[] | select(tostring | test("\\bsecrets\\b")) | .name];
     (.on | keys) == ["workflow_dispatch"]
     and .permissions == {contents:"read"}
     and ([.jobs[] | has("permissions")] | any | not)
-    and (.env == null) and ([.jobs[].env // {} | tostring | contains("secrets.")] | any | not)
+    and (.env == null) and ([.jobs[].env // {} | tostring | test("\\bsecrets\\b")] | any | not)
     and (.jobs | keys) == ["closed","fixture","origin","trial"]
     and ([.jobs[] | .steps[0] == {
       name:"Refuse a re-run", run:"[[ \"$GITHUB_RUN_ATTEMPT\" == 1 ]]"}] | all)
@@ -79,6 +79,21 @@ guarded() {
   ' "$1" >/dev/null
 }
 
+# The rules above name what must never go. This names the rest: a new step, variable, address,
+# stamp, runner or repository can switch off a check whose own text is unchanged. Only the
+# versions of the actions are left out, because Renovate moves them.
+readonly reviewed=a0a24434bd363d7d4a72443180aea883136e2609a1d8902750192cbf054b2ecd
+fingerprint() {
+  local sum
+  sum=$(jq -cS '(.jobs[].steps[] | select(.uses) | .uses) |= sub("@.*"; "")' "$1" | shasum -a 256)
+  printf '%s' "${sum%% *}"
+}
+[[ $(fingerprint "$scratch/workflow.json") == "$reviewed" ]] || {
+  printf 'The witness trial workflow changed. Check that every step still runs the reviewed code\n' >&2
+  printf 'against the right address, and then set "reviewed" to %s\n' "$(fingerprint "$scratch/workflow.json")" >&2
+  exit 1
+}
+
 guarded "$scratch/workflow.json" || {
   printf '%s\n' 'The witness trial workflow lost one of its guards' >&2
   exit 1
@@ -95,6 +110,9 @@ while IFS= read -r mutation; do
     exit 1
   fi
 done <<'MUTATIONS'
+.jobs.fixture.env.TOKEN = "${{ secrets['CLOUDFLARE_API_TOKEN'] }}"
+.jobs.fixture.steps[-1].env.ALL = "${{ toJSON(secrets) }}"
+.jobs.closed.steps[1].env.TOKEN = "${{ secrets['CLOUDFLARE_API_TOKEN'] }}"
 del(.jobs.origin.steps[0])
 del(.jobs.fixture.steps[0])
 del(.jobs.trial.steps[0])
@@ -144,4 +162,27 @@ del(.jobs.trial.steps[] | select(.id == "publish").id)
 (.jobs.trial.steps[] | select(.name | startswith("Require an empty")).run) |= "set +e\n" + .
 (.jobs.trial.steps[] | select(.id == "publish").run) |= sub("(?<up>[^\n]*upload[^\n]*\n)"; "\(.up)exit 0\n")
 MUTATIONS
+
+while IFS= read -r mutation; do
+  jq "$mutation" "$scratch/workflow.json" >"$scratch/mutant.json"
+  if [[ $(fingerprint "$scratch/mutant.json") == "$reviewed" ]]; then
+    printf 'A change went unnoticed: %s\n' "$mutation" >&2
+    exit 1
+  fi
+done <<'MUTATIONS'
+.jobs.closed.env.WITNESS_ISSUER = "https://pub-0123456789abcdef0123456789abcdef.r2.dev"
+.jobs.closed.steps[-1].env.WITNESS_ISSUER = "https://pub-0123456789abcdef0123456789abcdef.r2.dev"
+.jobs.origin.outputs.issuer = "https://pub-0123456789abcdef0123456789abcdef.r2.dev"
+.jobs.trial.env.WITNESS_RUN_STAMP = "1.1"
+.jobs.closed.steps |= .[0:3] + [{name:"New", run:"echo BASH_ENV=/tmp/x >> \"$GITHUB_ENV\""}] + .[3:]
+.jobs.closed.steps[1].with.repository = "someone/else"
+.jobs.closed["runs-on"] = "self-hosted"
+.jobs.closed.strategy.matrix.none = []
+del(.concurrency)
+MUTATIONS
+jq '(.jobs[].steps[] | select(.uses) | .uses) |= sub("@.*"; "@new")' "$scratch/workflow.json" >"$scratch/updated.json"
+[[ $(fingerprint "$scratch/updated.json") == "$reviewed" ]] || {
+  printf 'An update of an action would need a new fingerprint\n' >&2
+  exit 1
+}
 printf '%s\n' 'PASS: the witness trial workflow keeps its attempt, sender, credential and cleanup guards'
