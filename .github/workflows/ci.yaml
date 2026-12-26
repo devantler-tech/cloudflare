@@ -19,7 +19,7 @@ jobs:
     name: MegaLinter
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ec7a8bcf39035857637460cce283a1df08a372f3 # v28.1.4
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b33656d871586b04457ab3b0c8edcf5ca7463535 # v28.3.0
     with:
       validate-workflow-queues: true
 
