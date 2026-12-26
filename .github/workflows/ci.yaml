@@ -22,6 +22,7 @@ jobs:
     uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b33656d871586b04457ab3b0c8edcf5ca7463535 # v28.3.0
     with:
       validate-workflow-queues: true
+      download-in-parallel: true # grype is the slowest check here, so the scan ends sooner
 
   validate:
     name: Validate
