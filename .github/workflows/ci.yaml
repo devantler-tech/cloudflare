@@ -19,7 +19,7 @@ jobs:
     name: MegaLinter
     permissions:
       contents: read
-    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@b7924213e81aca515c174172d51750a49472f1a2 # Protected zero-duplication gate
+    uses: devantler-tech/.github/.github/workflows/validate-megalinter.yaml@ec7a8bcf39035857637460cce283a1df08a372f3 # v28.1.4
     with:
       validate-workflow-queues: true
 
