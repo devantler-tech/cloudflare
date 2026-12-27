@@ -54,3 +54,26 @@ spec:
     # under the Danish cookie order (BEK 1148/2011).
     value:
       enabled: false
+---
+apiVersion: cloudflare.m.crossplane.io/v1alpha1
+kind: ZoneSetting
+metadata:
+  name: rum
+  annotations:
+    crossplane.io/external-name: rum
+spec:
+  managementPolicies:
+    - Observe
+    - Create
+    - Update
+  providerConfigRef:
+    kind: ClusterProviderConfig
+    name: cloudflare
+  forProvider:
+    zoneName: devantler.tech
+    settingId: rum
+    # Web Analytics (real user monitoring) is on by default for a zone on the
+    # Free plan. It adds Cloudflare's measuring script to every page an origin
+    # doesn't protect with `no-transform`. The websites count visits without
+    # it, and their privacy notice says so.
+    value: "off"
