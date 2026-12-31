@@ -106,9 +106,10 @@ manages the tokens.
   because the provider needs a working token before it can mint one. This is the one recorded
   bootstrap exception. The account owner rolls it in the dashboard, which keeps its
   permissions and stops the old value at once, and puts the new value in OpenBao. Only a
-  deleted token is minted again, with the permissions OpenBao records next to it. The provider
-  then works again, and the next reconcile adopts the token by name. The runbook lists these
-  steps ("The Crossplane provider's token").
+  deleted token is minted again, with the permissions OpenBao records next to it. The
+  ExternalSecret refreshes the provider's Secret from OpenBao so the provider can resume
+  reconciliation. Follow [The Crossplane provider's token](../runbooks/bootstrap-and-recovery.md#the-crossplane-providers-token)
+  in the recovery runbook.
 - **After a full cluster loss**, the platform starts with the buckets and token values that
   already exist, then Crossplane re-adopts every object. Nothing waits on Crossplane to create
   anything.
